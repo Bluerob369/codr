@@ -1,12 +1,18 @@
 const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
-const MODEL_ID = "HuggingFaceTB/SmolLM2-135M-Instruct";
 const ACCOUNT_KEY = "codr_account";
 const PLAN_KEY = "codr_plan";
 const CONVERSATION_KEY = "codr.conversation.v1";
+const MODEL_KEY = "codr_model";
+const MODE_KEY = "codr_mode";
 const FREE_TOKEN_LIMIT = 1000;
 const PRO_TOKEN_LIMIT = 3000;
 const SEEDED_OWNER = Object.freeze({ username: "Bluerob369", role: "owner", tokens: Infinity });
 const LEGACY_OWNER_USERNAME = "Bluerob366";
+const MODEL_TIERS = Object.freeze({
+  lite: Object.freeze({ label: "Lite", modelId: "HuggingFaceTB/SmolLM2-135M-Instruct", cost: 1 }),
+  standard: Object.freeze({ label: "Standard", modelId: "HuggingFaceTB/SmolLM2-360M-Instruct", cost: 2 }),
+  heavy: Object.freeze({ label: "Heavy", modelId: "Xenova/Llama-3.2-1B-Instruct", cost: 5 })
+});
 
 const page = document.body.dataset.page;
 const accountControls = document.getElementById("account-controls");
@@ -153,6 +159,46 @@ function isOwner() {
   return account?.role === SEEDED_OWNER.role;
 }
 
+function getSelectedTierKey() {
+  try {
+    const saved = localStorage.getItem(MODEL_KEY);
+    return Object.hasOwn(MODEL_TIERS, saved) ? saved : "lite";
+  } catch (error) {
+    console.error("Could not read the saved model:", error);
+    return "lite";
+  }
+}
+
+function getSelectedTier() {
+  return MODEL_TIERS[getSelectedTierKey()];
+}
+
+function getSelectedMode() {
+  try {
+    const mode = localStorage.getItem(MODE_KEY);
+    return ["chat", "maths", "code"].includes(mode) ? mode : "chat";
+  } catch (error) {
+    return "chat";
+  }
+}
+
+function getModeSystemPrompt(mode = getSelectedMode()) {
+  if (mode === "maths") {
+    return "You are in Maths mode. Show clear step-by-step working, use LaTeX-style formatting for equations, and always show the final answer in bold.";
+  }
+  if (mode === "code") {
+    return "You are in Code mode. Respond ONLY with code blocks. Do not include explanation unless the user explicitly asks for it.";
+  }
+  return "";
+}
+
+function canUseTier(tierKey) {
+  if (isOwner()) return true;
+  if (tierKey === "lite") return true;
+  if (tierKey === "standard") return plan === "pro";
+  return false;
+}
+
 function tokenLimit() {
   return plan === "pro" ? PRO_TOKEN_LIMIT : FREE_TOKEN_LIMIT;
 }
@@ -251,7 +297,14 @@ function updateComposerState() {
   const sendButton = document.getElementById("send-button");
   const clearButton = document.getElementById("clear-chat");
   const quotaMessage = document.getElementById("quota-message");
-  const canSend = Boolean(generator && account && (isOwner() || account.tokens > 0) && !isGenerating);
+  const tierKey = getSelectedTierKey();
+  const canSend = Boolean(
+    generator
+    && account
+    && canUseTier(tierKey)
+    && (isOwner() || account.tokens >= getSelectedTier().cost)
+    && !isGenerating
+  );
   messageInput.disabled = !canSend;
   sendButton.disabled = !canSend;
   clearButton.disabled = !generator || isGenerating;
@@ -291,6 +344,42 @@ function appendMessage(role, text = "") {
   return { row, body };
 }
 
+function renderCodeResponse(body, text) {
+  body.textContent = "";
+  const fencePattern = /```([^\n]*)\n([\s\S]*?)```/g;
+  let cursor = 0;
+  let match;
+  while ((match = fencePattern.exec(text)) !== null) {
+    if (match.index > cursor) body.append(document.createTextNode(text.slice(cursor, match.index)));
+    const language = match[1].trim();
+    const wrapper = document.createElement("div");
+    wrapper.className = "code-block";
+    const copyButton = document.createElement("button");
+    copyButton.type = "button";
+    copyButton.className = "copy-code-button";
+    copyButton.textContent = "Copy";
+    copyButton.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(match[2]);
+        copyButton.textContent = "Copied";
+        setTimeout(() => { copyButton.textContent = "Copy"; }, 1200);
+      } catch (error) {
+        console.error("Could not copy code:", error);
+      }
+    });
+    const pre = document.createElement("pre");
+    const code = document.createElement("code");
+    code.textContent = match[2];
+    if (language && window.hljs?.getLanguage(language)) code.className = `language-${language}`;
+    window.hljs?.highlightElement(code);
+    pre.append(code);
+    wrapper.append(copyButton, pre);
+    body.append(wrapper);
+    cursor = match.index + match[0].length;
+  }
+  if (cursor < text.length) body.append(document.createTextNode(text.slice(cursor)));
+}
+
 function showTypingIndicator(body) {
   const indicator = document.createElement("div");
   indicator.className = "typing-indicator";
@@ -312,10 +401,10 @@ function createLoaderOptions(device, dtype) {
   };
 }
 
-async function loadModel(device, dtype) {
+async function loadModel(device, dtype, modelId = getSelectedTier().modelId) {
   const transformers = await import(TRANSFORMERS_URL);
   TextStreamer = transformers.TextStreamer;
-  return transformers.pipeline("text-generation", MODEL_ID, createLoaderOptions(device, dtype));
+  return transformers.pipeline("text-generation", modelId, createLoaderOptions(device, dtype));
 }
 
 async function initializeChatPage() {
@@ -324,6 +413,8 @@ async function initializeChatPage() {
     return;
   }
 
+  const modelSelect = document.getElementById("model-select");
+  if (modelSelect) modelSelect.value = getSelectedTierKey();
   messages = loadConversation();
   renderConversation(messages);
 
@@ -402,6 +493,7 @@ function handleAccountCreate(event) {
   account = newAccount;
   updateAccountDisplay();
   hideNotice();
+  window.location.href = "./index.html";
 }
 
 function subscribeToPro() {
@@ -478,23 +570,139 @@ function deleteLocalAccount() {
   usernameInput.focus();
 }
 
+async function switchModel(tierKey, modelSelect) {
+  if (!canUseTier(tierKey)) {
+    modelSelect.value = getSelectedTierKey();
+    showNotice("Upgrade to Pro");
+    const upgradeModal = document.getElementById("upgrade-modal");
+    if (upgradeModal) upgradeModal.showModal();
+    return;
+  }
+
+  const tier = MODEL_TIERS[tierKey];
+  const previousGenerator = generator;
+  const loadingScreen = document.getElementById("loading-screen");
+  const loadingStatus = document.getElementById("loading-status");
+  const progressFill = document.getElementById("progress-fill");
+  const progressBar = document.getElementById("progress-bar");
+  const previousTierKey = getSelectedTierKey();
+
+  try {
+    localStorage.setItem(MODEL_KEY, tierKey);
+  } catch (error) {
+    console.error("Could not save the selected model:", error);
+  }
+
+  loadingScreen.hidden = false;
+  loadingStatus.textContent = `Loading ${tier.label} model… 0%`;
+  progressFill.style.width = "0%";
+  progressBar.setAttribute("aria-valuenow", "0");
+  setModelStatus(`Loading ${tier.label}`, "loading");
+  isGenerating = true;
+  updateComposerState();
+
+  try {
+    let nextGenerator;
+    if (navigator.gpu) {
+      try {
+        nextGenerator = await loadModel("webgpu", "q4f16", tier.modelId);
+      } catch (error) {
+        console.warn("WebGPU model switch failed; trying WASM:", error);
+      }
+    }
+    if (!nextGenerator) nextGenerator = await loadModel("wasm", "q4", tier.modelId);
+    generator = nextGenerator;
+    setModelStatus(`${tier.label} Ready`, "ready");
+    loadingStatus.textContent = `${tier.label} model ready`;
+    progressFill.style.width = "100%";
+    progressBar.setAttribute("aria-valuenow", "100");
+  } catch (error) {
+    console.error("Model switch failed:", error);
+    generator = previousGenerator;
+    modelSelect.value = previousTierKey;
+    try {
+      localStorage.setItem(MODEL_KEY, previousTierKey);
+    } catch (storageError) {
+      console.error("Could not restore the model selection:", storageError);
+    }
+    showNotice(`Codr couldn't load ${tier.label}: ${error.message || error}`);
+    setModelStatus("Unavailable", "error");
+  } finally {
+    loadingScreen.hidden = true;
+    isGenerating = false;
+    updateComposerState();
+  }
+}
+
 function initializeChatEvents() {
   const composer = document.getElementById("composer");
   const messageInput = document.getElementById("message-input");
   const sendButton = document.getElementById("send-button");
   const clearButton = document.getElementById("clear-chat");
   const conversation = document.getElementById("conversation");
+  const upgradeModal = document.getElementById("upgrade-modal");
+  const upgradeClose = document.getElementById("upgrade-close");
+  const modalSubscribeButton = document.getElementById("modal-subscribe-button");
+  const upgradeButton = document.querySelector(".upgrade-button");
+  const modelSelect = document.getElementById("model-select");
+  const modeButtons = Array.from(document.querySelectorAll(".mode-button"));
+
+  if (upgradeButton && upgradeModal) {
+    upgradeButton.addEventListener("click", (event) => {
+      event.preventDefault();
+      upgradeModal.showModal();
+    });
+  }
+  upgradeClose?.addEventListener("click", () => upgradeModal.close());
+  upgradeModal?.addEventListener("click", (event) => {
+    if (event.target === upgradeModal) upgradeModal.close();
+  });
+  modalSubscribeButton?.addEventListener("click", () => {
+    subscribeToPro();
+    upgradeModal.close();
+  });
+  if (modelSelect) {
+    modelSelect.value = getSelectedTierKey();
+    modelSelect.addEventListener("change", () => switchModel(modelSelect.value, modelSelect));
+  }
+  const initialMode = getSelectedMode();
+  modeButtons.forEach((button) => {
+    const active = button.dataset.mode === initialMode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+    button.addEventListener("click", () => {
+      const nextMode = button.dataset.mode;
+      try {
+        localStorage.setItem(MODE_KEY, nextMode);
+      } catch (error) {
+        console.error("Could not save the response mode:", error);
+      }
+      modeButtons.forEach((item) => {
+        const selected = item === button;
+        item.classList.toggle("active", selected);
+        item.setAttribute("aria-pressed", String(selected));
+      });
+    });
+  });
 
   composer.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = messageInput.value.trim();
-    if (!text || !generator || !account || isGenerating || (!isOwner() && account.tokens <= 0)) return;
+    if (!text || !generator || !account || isGenerating) return;
+    const tierKey = getSelectedTierKey();
+    if (!canUseTier(tierKey)) {
+      showNotice("Upgrade to Pro");
+      document.getElementById("upgrade-modal")?.showModal();
+      return;
+    }
+    const messageCost = estimateTokens(text) * getSelectedTier().cost;
+    if (!isOwner() && account.tokens < messageCost) return;
 
     hideNotice();
     messages.push({ role: "user", content: text });
     saveConversation();
     isGenerating = true;
-    deductTokens(estimateTokens(text));
+    deductTokens(messageCost);
     appendMessage("user", text);
     messageInput.value = "";
     messageInput.style.height = "auto";
@@ -520,7 +728,11 @@ function initializeChatEvents() {
     });
 
     try {
-      const result = await generator(messages, {
+      const modePrompt = getModeSystemPrompt();
+      const generationMessages = modePrompt
+        ? [{ role: "system", content: modePrompt }, ...messages]
+        : messages;
+      const result = await generator(generationMessages, {
         max_new_tokens: 128,
         temperature: 0.7,
         streamer
@@ -529,17 +741,17 @@ function initializeChatEvents() {
       const reply = Array.isArray(generated)
         ? generated[generated.length - 1].content
         : generated;
-      body.textContent = reply;
+      if (getSelectedMode() === "code") renderCodeResponse(body, reply);
+      else body.textContent = reply;
       messages.push({ role: "assistant", content: reply });
       saveConversation();
-      deductTokens(estimateTokens(reply));
     } catch (error) {
       console.error("Text generation failed:", error);
       typingIndicator.remove();
       if (streamedText) {
+        if (getSelectedMode() === "code") renderCodeResponse(body, streamedText);
         messages.push({ role: "assistant", content: streamedText });
         saveConversation();
-        deductTokens(estimateTokens(streamedText));
       } else {
         body.closest(".message-row").remove();
       }
