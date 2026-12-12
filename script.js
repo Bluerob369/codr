@@ -6,6 +6,7 @@ const CONVERSATION_KEY = "codr.conversation.v1";
 const FREE_TOKEN_LIMIT = 1000;
 const PRO_TOKEN_LIMIT = 3000;
 const SEEDED_OWNER = Object.freeze({ username: "Bluerob369", role: "owner", tokens: Infinity });
+const LEGACY_OWNER_USERNAME = "Bluerob366";
 
 const page = document.body.dataset.page;
 const accountControls = document.getElementById("account-controls");
@@ -73,6 +74,17 @@ function loadAccount() {
     if (!saved) return null;
     if (typeof saved.username !== "string" || typeof saved.displayName !== "string") {
       throw new Error("Saved account details are incomplete.");
+    }
+
+    if (saved.username.toLocaleLowerCase() === LEGACY_OWNER_USERNAME.toLocaleLowerCase()) {
+      const migratedAccount = {
+        username: SEEDED_OWNER.username,
+        displayName: saved.displayName,
+        role: SEEDED_OWNER.role,
+        tokens: SEEDED_OWNER.tokens
+      };
+      saveAccount(migratedAccount);
+      return migratedAccount;
     }
 
     const isSeededOwner = saved.role === SEEDED_OWNER.role
