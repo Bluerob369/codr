@@ -1,56 +1,60 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>My AI</title>
+  <title>Codr</title>
   <style>
-    body { font-family: sans-serif; max-width: 600px; margin: 2rem auto; }
-    #chat { border: 1px solid #ccc; padding: 1rem; height: 300px; overflow-y: auto; }
+    body { font-family: sans-serif; max-width: 600px; margin: 2rem auto; background: #111; color: #eee; }
+    h1 { color: #0f0; }
+    #status { color: #888; font-size: 0.9rem; }
+    #chat { border: 1px solid #333; padding: 1rem; height: 300px; overflow-y: auto; margin: 1rem 0; }
     .msg { margin: 0.5rem 0; }
-    .user { text-align: right; color: #0066cc; }
-    .bot { text-align: left; color: #333; }
-    input { width: 80%; padding: 0.5rem; }
-    button { padding: 0.5rem 1rem; }
+    .user { color: #0af; }
+    .bot { color: #0f0; }
+    input { width: 80%; padding: 0.5rem; background: #222; color: #fff; border: 1px solid #444; }
+    button { padding: 0.5rem 1rem; background: #0f0; border: none; cursor: pointer; font-weight: bold; }
   </style>
 </head>
 <body>
-  <h1>My AI Chatbot</h1>
-  <p><input id="key" placeholder="Paste your Gemini API key" size="40"> <button onclick="saveKey()">Save Key</button></p>
+  <h1>Codr</h1>
+  <p id="status">Loading model (~50MB, one time)...</p>
   <div id="chat"></div>
   <input id="msg" placeholder="Type a message..." onkeydown="if(event.key==='Enter')send()">
   <button onclick="send()">Send</button>
 
-<script>
-let apiKey = localStorage.getItem('geminiKey') || '';
+<script type="module">
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.22.0";
 
-function saveKey() {
-  apiKey = document.getElementById('key').value;
-  localStorage.setItem('geminiKey', apiKey);
-}
+let generator;
 
-async function send() {
-  const input = document.getElementById('msg');
+// Load a small LLM into the browser
+const status = document.getElementById("status");
+status.textContent = "Loading model (~50MB, one time)...";
+
+generator = await pipeline(
+  "text-generation",
+  "Xenova/Llama-3.2-1B-Instruct"  // ~500MB model, or use "Xenova/TinyLlama-1.1B-Chat-v1.0" for ~500MB
+);
+
+status.textContent = "✅ Ready! Model runs 100% in your browser.";
+
+window.send = async function() {
+  const input = document.getElementById("msg");
   const text = input.value.trim();
-  if (!text || !apiKey) return;
-  input.value = '';
+  if (!text || !generator) return;
+  input.value = "";
 
-  const chat = document.getElementById('chat');
+  const chat = document.getElementById("chat");
   chat.innerHTML += `<div class="msg user">${text}</div>`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text }] }]
-      })
-    }
+  const result = await generator(
+    `User: ${text}\nAssistant:`,
+    { max_new_tokens: 100, temperature: 0.7, top_k: 50 }
   );
-  const data = await res.json();
-  const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'Error';
+
+  const reply = result[0].generated_text.replace(`User: ${text}\nAssistant:`, "").trim();
   chat.innerHTML += `<div class="msg bot">${reply}</div>`;
   chat.scrollTop = chat.scrollHeight;
-}
+};
 </script>
 </body>
 </html>   
