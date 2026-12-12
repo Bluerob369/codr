@@ -16,26 +16,27 @@
 </head>
 <body>
   <h1>Codr</h1>
-  <p id="status">Loading model (~50MB, one time)...</p>
+  <p id="status">Loading... (~275MB, one time)</p>
   <div id="chat"></div>
   <input id="msg" placeholder="Type a message..." onkeydown="if(event.key==='Enter')send()">
   <button onclick="send()">Send</button>
 
 <script type="module">
-import { pipeline } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.22.0";
+import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.22.0";
 
-let generator;
+env.allowLocalModels = false;
+env.useBrowserCache = true;
 
-// Load a small LLM into the browser
 const status = document.getElementById("status");
-status.textContent = "Loading model (~50MB, one time)...";
 
-generator = await pipeline(
+// Smallest practical chat model — ~275MB, loads in ~5-10s
+const generator = await pipeline(
   "text-generation",
-  "Xenova/Llama-3.2-1B-Instruct"  // ~500MB model, or use "Xenova/TinyLlama-1.1B-Chat-v1.0" for ~500MB
+  "Xenova/SmolLM2-135M-Instruct",
+  { device: "webgpu", dtype: "q4f16" }
 );
 
-status.textContent = "✅ Ready! Model runs 100% in your browser.";
+status.textContent = "✅ Ready";
 
 window.send = async function() {
   const input = document.getElementById("msg");
@@ -48,7 +49,7 @@ window.send = async function() {
 
   const result = await generator(
     `User: ${text}\nAssistant:`,
-    { max_new_tokens: 100, temperature: 0.7, top_k: 50 }
+    { max_new_tokens: 128, temperature: 0.7, top_k: 50 }
   );
 
   const reply = result[0].generated_text.replace(`User: ${text}\nAssistant:`, "").trim();
