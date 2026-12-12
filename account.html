@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d0d0d">
+  <meta name="description" content="Manage your Codr demo account and plan.">
+  <title>Account — Codr</title>
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css?v=codr-2">
+</head>
+<body data-page="account">
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./index.html" aria-label="Codr home">
+        <svg class="brand-logo" viewBox="0 0 48 48" role="img" aria-label="Codr logo">
+          <rect x="2" y="2" width="44" height="44" rx="13" fill="#141a17" stroke="#00ff88" stroke-opacity=".35" />
+          <path d="m17 16 9 8-9 8" fill="none" stroke="#00ff88" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" />
+          <path d="M29 32h7" fill="none" stroke="#00ff88" stroke-linecap="round" stroke-width="3.5" />
+        </svg>
+        <span class="brand-name">Codr</span>
+        <span class="brand-tag">ACCOUNT</span>
+      </a>
+      <div class="topbar-actions">
+        <div class="account-controls" id="account-controls" hidden>
+          <a class="account-identity" href="./account.html">
+            <span class="account-name" id="account-name"></span>
+            <span class="account-username" id="account-username"></span>
+            <span class="pro-badge" id="pro-badge" hidden>PRO</span>
+          </a>
+          <span class="token-balance good" id="token-balance" aria-live="polite"></span>
+        </div>
+        <a class="account-back-link" href="./index.html">Back to chat <span aria-hidden="true">→</span></a>
+      </div>
+    </header>
+
+    <section class="account-page-panel">
+      <div class="account-page-heading">
+        <p class="eyebrow">YOUR CODE, YOUR SPACE</p>
+        <h1>Account &amp; plans</h1>
+        <p class="heading-copy">Manage your local profile and demo token plan.</p>
+      </div>
+      <div class="notice" id="account-notice" role="alert" hidden></div>
+
+      <section class="account-setup-card" id="account-setup">
+        <h2>Create Account</h2>
+        <p class="modal-description">Set up a profile saved only in this browser.</p>
+        <form id="account-form">
+          <label for="username-input">Username</label>
+          <input id="username-input" name="username" type="text" maxlength="24" autocomplete="username" required>
+          <label for="display-name-input">Display name</label>
+          <input id="display-name-input" name="displayName" type="text" maxlength="40" autocomplete="name" required>
+          <p class="form-error" id="account-error" role="alert" hidden></p>
+          <button class="modal-primary" type="submit">Create</button>
+        </form>
+      </section>
+
+      <section class="account-dashboard" id="account-dashboard" hidden>
+        <div class="account-profile-card">
+          <div class="account-profile-mark" aria-hidden="true">&gt;_</div>
+          <div class="account-profile-copy">
+            <p class="eyebrow">PROFILE</p>
+            <h2 id="account-page-name"></h2>
+            <p class="account-page-username" id="account-page-username"></p>
+          </div>
+          <span class="pro-badge profile-pro-badge" id="account-page-pro" hidden>PRO</span>
+          <div class="account-page-balance">
+            <span class="token-label">TOKEN BALANCE</span>
+            <strong id="account-page-balance"></strong>
+            <span class="account-page-plan" id="account-page-plan"></span>
+          </div>
+        </div>
+
+        <section class="account-plans" id="plans" aria-labelledby="plans-heading">
+          <div class="account-plans-heading">
+            <div>
+              <p class="eyebrow">PLANS</p>
+              <h2 id="plans-heading">Choose your plan</h2>
+            </div>
+            <p class="account-plan-caption">Demo tokens are stored on this device.</p>
+          </div>
+          <div class="plan-grid">
+            <article class="plan-card" id="free-plan-card">
+              <span class="current-plan-badge" id="free-current-badge" hidden>YOUR PLAN</span>
+              <h3>Free</h3>
+              <p class="plan-price">$0 <span>/ forever</span></p>
+              <p class="plan-tokens">1,000 tokens/month</p>
+              <p class="plan-feature">A simple way to get started.</p>
+            </article>
+            <article class="plan-card featured" id="pro-plan-card">
+              <span class="plan-highlight">MORE TO BUILD</span>
+              <span class="current-plan-badge" id="pro-current-badge" hidden>YOUR PLAN</span>
+              <h3>Pro</h3>
+              <p class="plan-price">$4.99 <span>/ mo</span></p>
+              <p class="plan-tokens">3,000 tokens/month</p>
+              <p class="plan-feature">More room for your ideas.</p>
+              <button class="modal-primary" id="subscribe-button" type="button" disabled>Subscribe to Pro</button>
+            </article>
+          </div>
+          <p class="form-error" id="upgrade-error" role="alert" hidden></p>
+          <p class="demo-disclaimer">This is a demo — no real payments are processed.</p>
+        </section>
+      </section>
+    </section>
+  </main>
+  <script type="module" src="./script.js?v=codr-2"></script>
+</body>
+</html>
