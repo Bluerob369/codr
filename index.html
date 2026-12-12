@@ -6,6 +6,8 @@
     body { font-family: sans-serif; max-width: 600px; margin: 2rem auto; background: #111; color: #eee; }
     h1 { color: #0f0; }
     #status { color: #888; font-size: 0.9rem; }
+    #bar { width: 100%; height: 8px; background: #333; border-radius: 4px; margin: 0.5rem 0; }
+    #fill { width: 0%; height: 100%; background: #0f0; border-radius: 4px; transition: width 0.2s; }
     #chat { border: 1px solid #333; padding: 1rem; height: 300px; overflow-y: auto; margin: 1rem 0; }
     .msg { margin: 0.5rem 0; }
     .user { color: #0af; }
@@ -16,45 +18,64 @@
 </head>
 <body>
   <h1>Codr</h1>
-  <p id="status">Loading... (~275MB, one time)</p>
+  <p id="status">Loading model...</p>
+  <div id="bar"><div id="fill"></div></div>
   <div id="chat"></div>
   <input id="msg" placeholder="Type a message..." onkeydown="if(event.key==='Enter')send()">
   <button onclick="send()">Send</button>
 
 <script type="module">
-import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.22.0";
-
-env.allowLocalModels = false;
-env.useBrowserCache = true;
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.22.0";
 
 const status = document.getElementById("status");
+const fill = document.getElementById("fill");
 
-// Smallest practical chat model — ~275MB, loads in ~5-10s
 const generator = await pipeline(
   "text-generation",
   "Xenova/SmolLM2-135M-Instruct",
-  { device: "webgpu", dtype: "q4f16" }
+  {
+    device: "webgpu",
+    dtype: "q4f16",
+    progress_callback: (info) => {
+      if (info.status === "progress_total") {
+        const pct = Math.round(info.progress);
+        fill.style.width = pct + "%";
+        status.textContent = `Loading model... ${pct}%`;
+      }
+      if (info.status === "ready") {
+        fill.style.width = "100%";
+        status.textContent = "✅ Ready";
+      }
+    }
+  }
 );
 
-status.textContent = "✅ Ready";
+// Keep conversation history
+let history = [];
 
 window.send = async function() {
   const input = document.getElementById("msg");
   const text = input.value.trim();
-  if (!text || !generator) return;
+  if (!text) return;
   input.value = "";
 
   const chat = document.getElementById("chat");
   chat.innerHTML += `<div class="msg user">${text}</div>`;
+  history.push({ role: "user", content: text });
 
-  const result = await generator(
-    `User: ${text}\nAssistant:`,
-    { max_new_tokens: 128, temperature: 0.7, top_k: 50 }
-  );
+  status.textContent = "Thinking...";
+  const result = await generator(history, {
+    max_new_tokens: 128,
+    temperature: 0.7,
+    top_k: 50
+  });
 
-  const reply = result[0].generated_text.replace(`User: ${text}\nAssistant:`, "").trim();
+  const reply = result[0].generated_text.at(-1).content;
+  history.push({ role: "assistant", content: reply });
+
   chat.innerHTML += `<div class="msg bot">${reply}</div>`;
   chat.scrollTop = chat.scrollHeight;
+  status.textContent = "✅ Ready";
 };
 </script>
 </body>
