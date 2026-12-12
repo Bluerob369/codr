@@ -25,19 +25,19 @@
   <button onclick="send()">Send</button>
 
 <script type="module">
-import { pipeline } from "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.22.0";
+import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 
 const status = document.getElementById("status");
 const fill = document.getElementById("fill");
 
 const generator = await pipeline(
   "text-generation",
-  "Xenova/SmolLM2-135M-Instruct",
+  "smolai/SmolLM2-135M-Instruct",
   {
     device: "webgpu",
     dtype: "q4f16",
     progress_callback: (info) => {
-      if (info.status === "progress_total") {
+      if (info.status === "progress" && info.file?.endsWith(".onnx")) {
         const pct = Math.round(info.progress);
         fill.style.width = pct + "%";
         status.textContent = `Loading model... ${pct}%`;
@@ -50,7 +50,6 @@ const generator = await pipeline(
   }
 );
 
-// Keep conversation history
 let history = [];
 
 window.send = async function() {
@@ -77,6 +76,6 @@ window.send = async function() {
   chat.scrollTop = chat.scrollHeight;
   status.textContent = "✅ Ready";
 };
-</script>
+</script>   
 </body>
 </html>   
