@@ -1,81 +1,133 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Codr</title>
   <style>
-    body { font-family: sans-serif; max-width: 600px; margin: 2rem auto; background: #111; color: #eee; }
-    h1 { color: #0f0; }
-    #status { color: #888; font-size: 0.9rem; }
-    #bar { width: 100%; height: 8px; background: #333; border-radius: 4px; margin: 0.5rem 0; }
-    #fill { width: 0%; height: 100%; background: #0f0; border-radius: 4px; transition: width 0.2s; }
-    #chat { border: 1px solid #333; padding: 1rem; height: 300px; overflow-y: auto; margin: 1rem 0; }
-    .msg { margin: 0.5rem 0; }
-    .user { color: #0af; }
-    .bot { color: #0f0; }
-    input { width: 80%; padding: 0.5rem; background: #222; color: #fff; border: 1px solid #444; }
-    button { padding: 0.5rem 1rem; background: #0f0; border: none; cursor: pointer; font-weight: bold; }
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #080b09;
+      color: #e7eee8;
+    }
+
+    body { max-width: 720px; margin: 0 auto; padding: 2rem 1rem; }
+    h1 { margin: 0; color: #48e078; }
+    #status { min-height: 1.5em; color: #a4b3a7; }
+    #bar { height: 8px; overflow: hidden; border-radius: 4px; background: #263129; }
+    #fill { width: 0%; height: 100%; border-radius: inherit; background: #48e078; transition: width 0.2s; }
+    #chat { height: min(55vh, 480px); min-height: 240px; overflow-y: auto; margin: 1rem 0; padding: 1rem; border: 1px solid #29342c; border-radius: 8px; }
+    .msg { margin: 0 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .user { color: #71baff; }
+    .bot { color: #6bea91; }
+    .composer { display: flex; gap: 0.5rem; }
+    input { flex: 1; min-width: 0; padding: 0.7rem; border: 1px solid #39463c; border-radius: 6px; background: #151b16; color: #fff; font: inherit; }
+    button { padding: 0.7rem 1rem; border: 0; border-radius: 6px; background: #48e078; color: #071009; cursor: pointer; font: inherit; font-weight: 700; }
+    button:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
+    @media (max-width: 480px) { body { padding: 1.25rem 0.75rem; } }
   </style>
 </head>
 <body>
   <h1>Codr</h1>
-  <p id="status">Loading model...</p>
-  <div id="bar"><div id="fill"></div></div>
-  <div id="chat"></div>
-  <input id="msg" placeholder="Type a message..." onkeydown="if(event.key==='Enter')send()">
-  <button onclick="send()">Send</button>
+  <p id="status" role="status" aria-live="polite">Loading model... 0%</p>
+  <div id="bar" role="progressbar" aria-label="Model download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+    <div id="fill"></div>
+  </div>
+  <div id="chat" aria-live="polite" aria-label="Conversation"></div>
+  <form id="composer" class="composer">
+    <input id="msg" type="text" placeholder="Type a message..." aria-label="Message" autocomplete="off" disabled>
+    <button id="send" type="submit" disabled>Send</button>
+  </form>
 
-<script type="module">
-import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
+  <script type="module">
+    import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 
-const status = document.getElementById("status");
-const fill = document.getElementById("fill");
+    const status = document.getElementById("status");
+    const bar = document.getElementById("bar");
+    const fill = document.getElementById("fill");
+    const chat = document.getElementById("chat");
+    const input = document.getElementById("msg");
+    const sendButton = document.getElementById("send");
+    const composer = document.getElementById("composer");
+    const messages = [];
+    let generator;
+    let isGenerating = false;
 
-const generator = await pipeline(
-  "text-generation",
-  "smolai/SmolLM2-135M-Instruct",
-  {
-    device: "webgpu",
-    dtype: "q4f16",
-    progress_callback: (info) => {
-      if (info.status === "progress" && info.file?.endsWith(".onnx")) {
-        const pct = Math.round(info.progress);
-        fill.style.width = pct + "%";
-        status.textContent = `Loading model... ${pct}%`;
-      }
-      if (info.status === "ready") {
-        fill.style.width = "100%";
+    function updateProgress(percent) {
+      const progress = Math.max(0, Math.min(100, Math.round(percent)));
+      fill.style.width = `${progress}%`;
+      bar.setAttribute("aria-valuenow", String(progress));
+      status.textContent = `Loading model... ${progress}%`;
+    }
+
+    function appendMessage(role, text) {
+      const message = document.createElement("div");
+      message.className = `msg ${role}`;
+      message.textContent = `${role === "user" ? "You" : "Codr"}: ${text}`;
+      chat.append(message);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    async function initialize() {
+      try {
+        generator = await pipeline("text-generation", "smolai/SmolLM2-135M-Instruct", {
+          device: "webgpu",
+          dtype: "q4f16",
+          progress_callback: (info) => {
+            if (info.status === "progress" && typeof info.progress === "number") {
+              updateProgress(info.progress);
+            }
+          }
+        });
+        updateProgress(100);
         status.textContent = "✅ Ready";
+        input.disabled = false;
+        sendButton.disabled = false;
+        input.focus();
+      } catch (error) {
+        status.textContent = `Unable to load model: ${error.message || error}`;
+        console.error("Model initialization failed:", error);
       }
     }
-  }
-);
 
-let history = [];
+    composer.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text || !generator || isGenerating) return;
 
-window.send = async function() {
-  const input = document.getElementById("msg");
-  const text = input.value.trim();
-  if (!text) return;
-  input.value = "";
+      input.value = "";
+      input.disabled = true;
+      sendButton.disabled = true;
+      isGenerating = true;
+      appendMessage("user", text);
+      messages.push({ role: "user", content: text });
+      status.textContent = "Thinking...";
 
-  const chat = document.getElementById("chat");
-  chat.innerHTML += `<div class="msg user">${text}</div>`;
-  history.push({ role: "user", content: text });
+      try {
+        const result = await generator(messages, {
+          max_new_tokens: 128,
+          temperature: 0.7
+        });
+        const generated = result[0].generated_text;
+        const reply = Array.isArray(generated)
+          ? generated[generated.length - 1].content
+          : generated;
+        messages.push({ role: "assistant", content: reply });
+        appendMessage("bot", reply);
+        status.textContent = "✅ Ready";
+      } catch (error) {
+        status.textContent = `Generation failed: ${error.message || error}`;
+        console.error("Text generation failed:", error);
+      } finally {
+        isGenerating = false;
+        input.disabled = false;
+        sendButton.disabled = false;
+        input.focus();
+      }
+    });
 
-  status.textContent = "Thinking...";
-  const result = await generator(history, {
-    max_new_tokens: 128,
-    temperature: 0.7,
-    top_k: 50
-  });
-
-  const reply = result[0].generated_text.at(-1).content;
-  history.push({ role: "assistant", content: reply });
-
-  chat.innerHTML += `<div class="msg bot">${reply}</div>`;
-  chat.scrollTop = chat.scrollHeight;
-  status.textContent = "✅ Ready";
-};
-</script>   
+    initialize();
+  </script>
 </body>
-</html>   
+</html>
