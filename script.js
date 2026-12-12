@@ -15,7 +15,7 @@ const MODEL_TIERS = Object.freeze({
   standard: Object.freeze({ label: "Standard", modelId: "HuggingFaceTB/SmolLM2-360M-Instruct", cost: 2 }),
   heavy: Object.freeze({ label: "Heavy", modelId: "Xenova/Llama-3.2-1B-Instruct", cost: 5 })
 });
-const BASE_SYSTEM_PROMPT = "You are Codr, an AI chatbot created by Bluerob369. You are helpful, direct, and confident. If you don't know something, say 'I don't know that one' or 'I'm not sure about that' — do NOT apologize excessively, do NOT say 'as a chatbot designed to help with inquiries', do NOT mention 'source code', do NOT say 'I don't have the capability to'. Just be brief and move on. You are good at maths, code, and general knowledge. Try your best to answer everything.";
+const BASE_SYSTEM_PROMPT = "You are Codr. You were made by Bluerob369. You are NOT a generic chatbot. You are Codr, a custom AI. Never say 'I'm a chatbot'. Never say 'designed to help with inquiries'. Never say 'I don't have the capability'. If you don't know an answer, just say 'idk' or 'not sure' and stop. Be short. Be direct. You are good at code and maths.";
 
 const page = document.body.dataset.page;
 const accountControls = document.getElementById("account-controls");
@@ -348,6 +348,31 @@ function setModelStatus(label, state = "") {
 function estimateTokens(text) {
   const words = text.trim().match(/\S+/g);
   return words ? Math.ceil(words.length * 1.3) : 0;
+}
+
+function cleanReply(text) {
+  text = text.replace(/I'm (not )?a chatbot[^.]*\./gi, "I'm Codr.");
+  text = text.replace(/designed to help with inquiries/gi, "made by Bluerob369");
+  text = text.replace(/I don't have the capability to[^.]*\./gi, "I can't do that.");
+  text = text.replace(/I'm sorry for the misunderstanding/gi, "My bad");
+
+  const apologyCount = (text.match(/sorry|misunderstanding|apologize/gi) || []).length;
+  if (apologyCount > 2) {
+    text = "I don't know that one, try rephrasing.";
+  }
+
+  const sentences = text.split(/(?<=[.!?])\s+/);
+  const seen = new Set();
+  const unique = [];
+  for (const sentence of sentences) {
+    const key = sentence.toLowerCase().replace(/\s+/g, " ").trim();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(sentence);
+    }
+  }
+
+  return unique.join(" ").trim();
 }
 
 function deductTokens(amount) {
@@ -919,7 +944,6 @@ function initializeChatEvents() {
   const imageInput = document.getElementById("image-input");
   const removeImageButton = document.getElementById("remove-image");
   const clearButton = document.getElementById("clear-chat");
-  const conversation = document.getElementById("conversation");
   const upgradeModal = document.getElementById("upgrade-modal");
   const upgradeClose = document.getElementById("upgrade-close");
   const modalSubscribeButton = document.getElementById("modal-subscribe-button");
@@ -1019,18 +1043,11 @@ function initializeChatEvents() {
     const { body } = appendMessage("assistant");
     const typingIndicator = showTypingIndicator(body);
     let streamedText = "";
-    let hasReceivedText = false;
     const streamer = new TextStreamer(generator.tokenizer, {
       skip_prompt: true,
       callback_function: (textChunk) => {
         if (!textChunk) return;
-        if (!hasReceivedText) {
-          typingIndicator.remove();
-          hasReceivedText = true;
-        }
         streamedText += textChunk;
-        body.textContent = streamedText;
-        conversation.scrollTop = conversation.scrollHeight;
       }
     });
 
@@ -1052,9 +1069,11 @@ function initializeChatEvents() {
         streamer
       });
       const generated = result[0].generated_text;
-      const reply = Array.isArray(generated)
+      const rawReply = Array.isArray(generated)
         ? generated[generated.length - 1].content
         : generated;
+      const reply = cleanReply(String(rawReply ?? ""));
+      typingIndicator.remove();
       if (getSelectedMode() === "code") renderCodeResponse(body, reply);
       else if (getSelectedMode() === "maths") renderMathResponse(body, reply);
       else body.textContent = reply;
@@ -1064,9 +1083,11 @@ function initializeChatEvents() {
       console.error("Text generation failed:", error);
       typingIndicator.remove();
       if (streamedText) {
-        if (getSelectedMode() === "code") renderCodeResponse(body, streamedText);
-        else if (getSelectedMode() === "maths") renderMathResponse(body, streamedText);
-        messages.push({ role: "assistant", content: streamedText });
+        const reply = cleanReply(streamedText);
+        if (getSelectedMode() === "code") renderCodeResponse(body, reply);
+        else if (getSelectedMode() === "maths") renderMathResponse(body, reply);
+        else body.textContent = reply;
+        messages.push({ role: "assistant", content: reply });
         saveChats();
       } else {
         body.closest(".message-row").remove();
