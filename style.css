@@ -63,8 +63,11 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 
 .topbar-actions { display: flex; align-items: center; gap: 12px; }
-.model-selector { display: inline-flex; align-items: center; gap: 6px; padding: 5px 7px; border: 1px solid var(--border); border-radius: 8px; background: #151515; color: #777; font-size: 9px; font-weight: 700; }
-.model-selector select { max-width: 92px; border: 0; outline: 0; background: #151515; color: #ddd; font-family: "JetBrains Mono", monospace; font-size: 10px; cursor: pointer; }
+.sidebar-toggle { display: none; width: 34px; height: 34px; border: 1px solid var(--border); border-radius: 8px; background: #151515; color: #aaa; cursor: pointer; }
+.model-selector { display: flex; width: fit-content; gap: 4px; margin: 0 0 8px 5px; padding: 3px; border: 1px solid #2b2b2b; border-radius: 999px; background: #141414; }
+.tier-button { padding: 5px 10px; border: 0; border-radius: 999px; background: transparent; color: #888; cursor: pointer; font-family: "JetBrains Mono", monospace; font-size: 9px; transition: background 150ms ease, color 150ms ease; }
+.tier-button:hover { color: #ddd; }
+.tier-button.active { background: rgb(0 255 136 / 14%); color: var(--accent); }
 .account-controls { display: flex; align-items: center; gap: 9px; }
 .account-identity { display: inline-flex; align-items: center; gap: 6px; color: inherit; text-decoration: none; }
 .account-name { max-width: 110px; min-width: 0; overflow: hidden; color: #ddd; font-size: 12px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
@@ -122,7 +125,19 @@ button { -webkit-tap-highlight-color: transparent; }
 .clear-button:hover:not(:disabled) { border-color: #4a4a4a; background: #202020; color: #fff; }
 button:disabled, textarea:disabled { cursor: not-allowed; opacity: 0.45; }
 
-.chat-panel { width: min(100%, 760px); margin: clamp(42px, 8vh, 82px) auto 0; }
+.app-layout { display: flex; align-items: flex-start; gap: 20px; }
+.chat-sidebar { position: sticky; top: 16px; display: flex; width: 250px; height: calc(100vh - 112px); min-height: 360px; flex: 0 0 250px; flex-direction: column; margin-top: 24px; padding: 14px 10px; border: 1px solid #252525; border-radius: 11px; background: #111; }
+.sidebar-heading { display: flex; align-items: center; justify-content: space-between; padding: 0 5px 12px; }
+.sidebar-heading h2 { margin: 0; color: #aaa; font-size: 11px; font-weight: 600; }
+.new-chat-button { display: grid; width: 27px; height: 27px; place-items: center; border: 1px solid rgb(0 255 136 / 24%); border-radius: 7px; background: rgb(0 255 136 / 7%); color: var(--accent); cursor: pointer; font-size: 19px; line-height: 1; }
+.chat-list { display: flex; min-height: 0; flex-direction: column; gap: 4px; overflow-y: auto; }
+.chat-history-item { display: flex; min-width: 0; align-items: center; border-left: 2px solid transparent; border-radius: 5px; }
+.chat-history-item.active { border-left-color: var(--accent); background: #1b1b1b; }
+.chat-history-open { min-width: 0; flex: 1; overflow: hidden; padding: 9px 7px; border: 0; background: transparent; color: #999; cursor: pointer; font-size: 10px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.chat-history-item.active .chat-history-open { color: #e0e0e0; }
+.delete-chat-button { display: none; width: 27px; height: 27px; flex: 0 0 27px; border: 0; background: transparent; color: #777; cursor: pointer; font-size: 12px; }
+.chat-history-item:hover .delete-chat-button, .delete-chat-button:focus-visible { display: block; }
+.chat-panel { width: min(100%, 760px); flex: 1; min-width: 0; margin: clamp(42px, 8vh, 82px) auto 0; }
 .chat-heading { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin-bottom: 25px; }
 .eyebrow { margin: 0 0 11px; color: var(--accent); font-family: "JetBrains Mono", monospace; font-size: 10px; letter-spacing: 1.3px; }
 h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); font-weight: 600; letter-spacing: -1.5px; }
@@ -171,6 +186,8 @@ h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); font-weight: 600; letter-spac
 .assistant .avatar { border: 1px solid rgb(0 255 136 / 23%); background: rgb(0 255 136 / 7%); color: var(--accent); }
 .message-body { max-width: min(82%, 620px); min-width: 0; padding: 10px 13px; border: 1px solid #2a2a2a; border-radius: 11px; background: #202020; color: #d7d7d7; font-family: "JetBrains Mono", monospace; font-size: 12px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user .message-body { border-color: rgb(0 255 136 / 14%); background: rgb(0 255 136 / 7%); color: #e1f8eb; }
+.message-image { display: block; max-width: min(100%, 300px); max-height: 240px; margin: 0 0 7px; border-radius: 7px; object-fit: contain; }
+.math-final-answer { color: #f4fff8; font-weight: 700; }
 
 .typing-indicator { display: flex; min-height: 20px; align-items: center; gap: 5px; }
 .typing-indicator span { width: 5px; height: 5px; border-radius: 50%; background: #8d8d8d; animation: typing-bounce 900ms ease-in-out infinite; }
@@ -193,6 +210,11 @@ h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); font-weight: 600; letter-spac
 .mode-button { padding: 6px 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #858585; cursor: pointer; font-size: 10px; }
 .mode-button:hover { color: #ccc; }
 .mode-button.active { border-color: rgb(0 255 136 / 18%); background: rgb(0 255 136 / 7%); color: var(--accent); }
+.image-preview { position: relative; width: fit-content; margin: 0 0 8px 5px; }
+.image-preview img { display: block; width: auto; max-width: 120px; max-height: 86px; border: 1px solid #3a3a3a; border-radius: 7px; object-fit: contain; }
+.remove-image-button { position: absolute; top: -7px; right: -7px; display: grid; width: 21px; height: 21px; place-items: center; border: 1px solid #555; border-radius: 50%; background: #222; color: #ddd; cursor: pointer; font-size: 15px; line-height: 1; }
+.attach-button { display: grid; width: 34px; height: 34px; flex: 0 0 34px; place-items: center; border: 1px solid #3a3a3a; border-radius: 9px; background: #222; color: #bbb; cursor: pointer; font-size: 22px; line-height: 1; transition: background 150ms ease, color 150ms ease; }
+.attach-button:hover:not(:disabled) { background: #2b2b2b; color: var(--accent); }
 .code-block { position: relative; margin: 8px 0; border: 1px solid #343434; border-radius: 8px; background: #101010; }
 .code-block pre { overflow: auto; margin: 0; padding: 12px; }
 .code-block code { font-family: "JetBrains Mono", monospace; font-size: 11px; }
@@ -310,6 +332,8 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(5px
 @media (max-width: 600px) {
   .app-shell { width: min(100% - 28px, 1000px); }
   .topbar { min-height: 70px; flex-wrap: wrap; padding: 12px 0; }
+  .sidebar-toggle { display: grid; flex: 0 0 34px; place-items: center; }
+  .brand { margin-right: auto; }
   .topbar-actions { width: 100%; justify-content: flex-end; gap: 8px; }
   .account-controls { gap: 6px; }
   .account-name { max-width: 85px; }
@@ -322,6 +346,9 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(5px
   .runtime-badge { max-width: 118px; font-size: 9px; line-height: 1.3; }
   .clear-button { padding: 8px; }
   .clear-button span { display: none; }
+  .app-layout { display: block; }
+  .chat-sidebar { position: fixed; z-index: 4; top: 72px; bottom: 0; left: 14px; display: none; width: min(250px, calc(100vw - 28px)); height: auto; min-height: 0; margin: 0; box-shadow: 0 15px 40px rgb(0 0 0 / 55%); }
+  .chat-sidebar.open { display: flex; }
   .chat-panel { margin-top: 42px; }
   .chat-heading { align-items: center; }
   .heading-copy { max-width: 260px; font-size: 12px; }
@@ -339,6 +366,10 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(5px
   .account-plans .plan-price { font-size: 17px; }
   .account-plans .plan-tokens { line-height: 1.5; }
   .account-danger-zone { align-items: flex-start; flex-direction: column; padding: 16px; }
+}
+
+@media (min-width: 601px) {
+  .app-shell { width: min(100% - 48px, 1260px); }
 }
 
 @media (prefers-reduced-motion: reduce) {

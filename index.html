@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./style.css?v=codr-3">
+  <link rel="stylesheet" href="./style.css?v=codr-4">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.11.1/styles/github-dark.min.css">
   <script src="https://cdn.jsdelivr.net/npm/highlight.js@11.11.1/highlight.min.js"></script>
 </head>
@@ -33,6 +33,7 @@
 
   <main class="app-shell">
     <header class="topbar">
+      <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-label="Toggle chat history" aria-expanded="false">☰</button>
       <a class="brand" href="./" aria-label="Codr home">
         <svg class="brand-logo" viewBox="0 0 48 48" role="img" aria-label="Codr logo">
           <rect x="2" y="2" width="44" height="44" rx="13" fill="#141a17" stroke="#00ff88" stroke-opacity=".35" />
@@ -43,14 +44,6 @@
         <span class="brand-tag">LOCAL AI</span>
       </a>
       <div class="topbar-actions">
-        <label class="model-selector" for="model-select">
-          <span>AI</span>
-          <select id="model-select" aria-label="Select AI model">
-            <option value="lite">Lite</option>
-            <option value="standard">Standard</option>
-            <option value="heavy">Heavy</option>
-          </select>
-        </label>
         <span class="runtime-badge" id="runtime-badge" hidden></span>
         <span class="model-status" id="model-status"><span class="status-dot"></span><span class="status-label">Loading</span></span>
         <div class="account-controls" id="account-controls" hidden>
@@ -93,7 +86,15 @@
       </div>
     </dialog>
 
-    <section class="chat-panel" aria-label="Chat with Codr">
+    <div class="app-layout">
+      <aside class="chat-sidebar" id="chat-sidebar" aria-label="Chat history">
+        <div class="sidebar-heading">
+          <h2>History</h2>
+          <button class="new-chat-button" id="new-chat" type="button" aria-label="New chat">+</button>
+        </div>
+        <div class="chat-list" id="chat-list"></div>
+      </aside>
+      <section class="chat-panel" aria-label="Chat with Codr">
       <div class="chat-heading">
         <div>
           <p class="eyebrow">YOUR PRIVATE AI</p>
@@ -112,15 +113,26 @@
       </div>
 
       <form class="composer" id="composer">
+        <div class="model-selector" id="model-selector" role="group" aria-label="AI model">
+          <button type="button" class="tier-button" data-tier="lite" aria-pressed="true">Lite</button>
+          <button type="button" class="tier-button" data-tier="standard" aria-pressed="false">Standard</button>
+          <button type="button" class="tier-button" data-tier="heavy" aria-pressed="false">Heavy</button>
+        </div>
         <div class="mode-toggle" id="mode-toggle" role="group" aria-label="Response mode">
           <button type="button" class="mode-button active" data-mode="chat" aria-pressed="true">💬 Chat</button>
           <button type="button" class="mode-button" data-mode="maths" aria-pressed="false">🧮 Maths</button>
           <button type="button" class="mode-button" data-mode="code" aria-pressed="false">💻 Code</button>
         </div>
+        <div class="image-preview" id="image-preview" hidden>
+          <img id="image-preview-thumbnail" alt="Selected image preview">
+          <button type="button" id="remove-image" class="remove-image-button" aria-label="Remove selected image">×</button>
+        </div>
         <label class="sr-only" for="message-input">Your message</label>
         <textarea id="message-input" name="message" rows="1" placeholder="Message Codr…" autocomplete="off" disabled></textarea>
         <div class="composer-footer">
           <p class="composer-hint">Enter to send <span>·</span> Shift + Enter for a new line</p>
+          <input class="sr-only" id="image-input" type="file" accept="image/*">
+          <button class="attach-button" id="attach-button" type="button" aria-label="Attach an image" disabled>+</button>
           <button class="send-button" id="send-button" type="submit" disabled aria-label="Send message">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" /></svg>
           </button>
@@ -128,9 +140,10 @@
       </form>
       <p class="quota-message" id="quota-message" role="status" hidden>Out of tokens — <a href="./account.html#plans">upgrade to Pro</a></p>
       <p class="privacy-note">Powered by SmolLM2 · Runs locally in your browser</p>
-    </section>
+      </section>
+    </div>
   </main>
 
-  <script type="module" src="./script.js?v=codr-3"></script>
+  <script type="module" src="./script.js?v=codr-4"></script>
 </body>
 </html>

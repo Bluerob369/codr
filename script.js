@@ -2,6 +2,8 @@ const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers
 const ACCOUNT_KEY = "codr_account";
 const PLAN_KEY = "codr_plan";
 const CONVERSATION_KEY = "codr.conversation.v1";
+const CHATS_KEY = "codr_chats";
+const ACTIVE_CHAT_KEY = "codr_active_chat";
 const MODEL_KEY = "codr_model";
 const MODE_KEY = "codr_mode";
 const FREE_TOKEN_LIMIT = 1000;
@@ -13,6 +15,7 @@ const MODEL_TIERS = Object.freeze({
   standard: Object.freeze({ label: "Standard", modelId: "HuggingFaceTB/SmolLM2-360M-Instruct", cost: 2 }),
   heavy: Object.freeze({ label: "Heavy", modelId: "Xenova/Llama-3.2-1B-Instruct", cost: 5 })
 });
+const BASE_SYSTEM_PROMPT = "You are Codr, an AI chatbot created by Bluerob369. You are helpful, direct, and confident. If you don't know something, say 'I don't know that one' or 'I'm not sure about that' — do NOT apologize excessively, do NOT say 'as a chatbot designed to help with inquiries', do NOT mention 'source code', do NOT say 'I don't have the capability to'. Just be brief and move on. You are good at maths, code, and general knowledge. Try your best to answer everything.";
 
 const page = document.body.dataset.page;
 const accountControls = document.getElementById("account-controls");
@@ -44,6 +47,9 @@ let account = loadAccount();
 let generator;
 let TextStreamer;
 let messages = [];
+let chats = [];
+let activeChatId = null;
+let selectedImageDataUrl = "";
 let isGenerating = false;
 
 function showNotice(message) {
@@ -146,12 +152,65 @@ function loadConversation() {
   }
 }
 
-function saveConversation() {
+function createChatRecord(chatMessages = [], model = getSelectedTierKey(), mode = getSelectedMode()) {
+  const firstUserMessage = chatMessages.find((message) => message.role === "user");
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    title: firstUserMessage ? firstUserMessage.content.slice(0, 30) : "New chat",
+    messages: chatMessages,
+    model,
+    mode,
+    timestamp: Date.now()
+  };
+}
+
+function loadChats() {
   try {
-    localStorage.setItem(CONVERSATION_KEY, JSON.stringify(messages));
+    const saved = JSON.parse(localStorage.getItem(CHATS_KEY) || "null");
+    if (saved !== null && !Array.isArray(saved)) throw new Error("Saved chats are not a list.");
+    chats = Array.isArray(saved)
+      ? saved.filter((chat) => chat && typeof chat.id === "string" && Array.isArray(chat.messages))
+      : [];
+    if (chats.length === 0) {
+      const legacyMessages = loadConversation();
+      chats.push(createChatRecord(legacyMessages));
+    }
+
+    const savedActiveId = localStorage.getItem(ACTIVE_CHAT_KEY);
+    activeChatId = chats.some((chat) => chat.id === savedActiveId)
+      ? savedActiveId
+      : chats[0].id;
+    const activeChat = chats.find((chat) => chat.id === activeChatId);
+    messages = activeChat.messages;
+    localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
+    renderChatList();
   } catch (error) {
-    console.error("Could not save the conversation:", error);
-    showNotice("Codr couldn't save this conversation. Check your browser's storage settings.");
+    console.error("Could not restore chat history:", error);
+    showNotice("Codr couldn't restore your chat history from this browser.");
+    chats = [createChatRecord()];
+    activeChatId = chats[0].id;
+    messages = chats[0].messages;
+  }
+}
+
+function saveChats() {
+  try {
+    const activeChat = chats.find((chat) => chat.id === activeChatId);
+    if (activeChat) {
+      activeChat.messages = messages;
+      activeChat.model = getSelectedTierKey();
+      activeChat.mode = getSelectedMode();
+      activeChat.timestamp = Date.now();
+      const firstUserMessage = messages.find((message) => message.role === "user");
+      activeChat.title = firstUserMessage ? firstUserMessage.content.slice(0, 30) : "New chat";
+    }
+    localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
+    if (activeChatId) localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
+    localStorage.setItem(CONVERSATION_KEY, JSON.stringify(messages));
+    renderChatList();
+  } catch (error) {
+    console.error("Could not save chat history:", error);
+    showNotice("Codr couldn't save your chat history. Check your browser's storage settings.");
   }
 }
 
@@ -183,13 +242,14 @@ function getSelectedMode() {
 }
 
 function getModeSystemPrompt(mode = getSelectedMode()) {
+  let prompt = BASE_SYSTEM_PROMPT;
   if (mode === "maths") {
-    return "You are in Maths mode. Show clear step-by-step working, use LaTeX-style formatting for equations, and always show the final answer in bold.";
+    prompt += " Show step-by-step working. Show the final answer clearly. Use clear equations; write multiplication with ×. Put the final answer in bold.";
   }
   if (mode === "code") {
-    return "You are in Code mode. Respond ONLY with code blocks. Do not include explanation unless the user explicitly asks for it.";
+    prompt += " Always respond with code. Use proper syntax. Include comments. Put every response inside fenced markdown code blocks.";
   }
-  return "";
+  return prompt;
 }
 
 function canUseTier(tierKey) {
@@ -197,6 +257,14 @@ function canUseTier(tierKey) {
   if (tierKey === "lite") return true;
   if (tierKey === "standard") return plan === "pro";
   return false;
+}
+
+function updateTierButtons(selectedKey = getSelectedTierKey()) {
+  document.querySelectorAll(".tier-button").forEach((button) => {
+    const selected = button.dataset.tier === selectedKey;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
 }
 
 function tokenLimit() {
@@ -295,6 +363,7 @@ function updateComposerState() {
   if (!composer) return;
   const messageInput = document.getElementById("message-input");
   const sendButton = document.getElementById("send-button");
+  const attachButton = document.getElementById("attach-button");
   const clearButton = document.getElementById("clear-chat");
   const quotaMessage = document.getElementById("quota-message");
   const tierKey = getSelectedTierKey();
@@ -307,6 +376,7 @@ function updateComposerState() {
   );
   messageInput.disabled = !canSend;
   sendButton.disabled = !canSend;
+  attachButton.disabled = !canSend;
   clearButton.disabled = !generator || isGenerating;
   sendButton.classList.toggle("thinking", isGenerating);
   quotaMessage.hidden = !account || isOwner() || account.tokens > 0;
@@ -318,11 +388,117 @@ function renderConversation(messages) {
   const welcomeMessage = document.getElementById("welcome-message");
   conversation.querySelectorAll(".message-row").forEach((message) => message.remove());
   welcomeMessage.hidden = messages.length > 0;
-  for (const message of messages) appendMessage(message.role, message.content);
+  for (const message of messages) {
+    const { body } = appendMessage(message.role, message.content, message.image);
+    if (message.role === "assistant" && getSelectedMode() === "code") {
+      renderCodeResponse(body, message.content);
+    } else if (message.role === "assistant" && getSelectedMode() === "maths") {
+      renderMathResponse(body, message.content);
+    }
+  }
   conversation.scrollTop = conversation.scrollHeight;
 }
 
-function appendMessage(role, text = "") {
+function renderChatList() {
+  const chatList = document.getElementById("chat-list");
+  if (!chatList) return;
+  chatList.replaceChildren();
+  for (const chat of [...chats].sort((first, second) => second.timestamp - first.timestamp)) {
+    const item = document.createElement("div");
+    item.className = `chat-history-item${chat.id === activeChatId ? " active" : ""}`;
+    const openButton = document.createElement("button");
+    openButton.className = "chat-history-open";
+    openButton.type = "button";
+    openButton.textContent = chat.title || "New chat";
+    openButton.title = chat.title || "New chat";
+    openButton.addEventListener("click", () => openChat(chat.id));
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "delete-chat-button";
+    deleteButton.type = "button";
+    deleteButton.setAttribute("aria-label", `Delete ${chat.title || "New chat"}`);
+    deleteButton.innerHTML = "&#128465;";
+    deleteButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteChat(chat.id);
+    });
+    item.append(openButton, deleteButton);
+    chatList.append(item);
+  }
+}
+
+function setSelectedMode(mode) {
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch (error) {
+    console.error("Could not save the response mode:", error);
+  }
+  document.querySelectorAll(".mode-button").forEach((button) => {
+    const selected = button.dataset.mode === mode;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+}
+
+function resetComposerDraft() {
+  const messageInput = document.getElementById("message-input");
+  if (messageInput) {
+    messageInput.value = "";
+    messageInput.style.height = "auto";
+  }
+  setSelectedImage("");
+}
+
+function openChat(chatId) {
+  if (isGenerating) return;
+  const chat = chats.find((item) => item.id === chatId);
+  if (!chat) return;
+
+  activeChatId = chat.id;
+  messages = chat.messages;
+  resetComposerDraft();
+  const nextTier = canUseTier(chat.model) ? chat.model : "lite";
+  setSelectedMode(["chat", "maths", "code"].includes(chat.mode) ? chat.mode : "chat");
+  renderConversation(messages);
+  if (nextTier !== getSelectedTierKey()) switchModel(nextTier);
+  else updateTierButtons(nextTier);
+  saveChats();
+  document.getElementById("chat-sidebar")?.classList.remove("open");
+  document.getElementById("sidebar-toggle")?.setAttribute("aria-expanded", "false");
+}
+
+function startNewChat() {
+  if (isGenerating) return;
+  const chat = createChatRecord();
+  chats.push(chat);
+  activeChatId = chat.id;
+  messages = chat.messages;
+  resetComposerDraft();
+  renderConversation(messages);
+  saveChats();
+}
+
+function deleteChat(chatId) {
+  if (isGenerating) return;
+  chats = chats.filter((chat) => chat.id !== chatId);
+  if (chatId === activeChatId) {
+    if (chats.length === 0) {
+      const newChat = createChatRecord();
+      chats.push(newChat);
+    }
+    const nextChat = [...chats].sort((first, second) => second.timestamp - first.timestamp)[0];
+    activeChatId = nextChat.id;
+    messages = nextChat.messages;
+    resetComposerDraft();
+    const nextTier = canUseTier(nextChat.model) ? nextChat.model : "lite";
+    setSelectedMode(["chat", "maths", "code"].includes(nextChat.mode) ? nextChat.mode : "chat");
+    if (nextTier !== getSelectedTierKey()) switchModel(nextTier);
+    else updateTierButtons(nextTier);
+    renderConversation(messages);
+  }
+  saveChats();
+}
+
+function appendMessage(role, text = "", imageDataUrl = "") {
   const conversation = document.getElementById("conversation");
   const welcomeMessage = document.getElementById("welcome-message");
   const row = document.createElement("article");
@@ -335,7 +511,18 @@ function appendMessage(role, text = "") {
 
   const body = document.createElement("div");
   body.className = "message-body";
-  body.textContent = text;
+  if (imageDataUrl) {
+    const image = document.createElement("img");
+    image.className = "message-image";
+    image.src = imageDataUrl;
+    image.alt = "User attached image";
+    body.append(image);
+  }
+  if (text) {
+    const textNode = document.createElement("span");
+    textNode.textContent = text;
+    body.append(textNode);
+  }
 
   row.append(avatar, body);
   conversation.append(row);
@@ -348,36 +535,75 @@ function renderCodeResponse(body, text) {
   body.textContent = "";
   const fencePattern = /```([^\n]*)\n([\s\S]*?)```/g;
   let cursor = 0;
+  let hasFence = false;
   let match;
   while ((match = fencePattern.exec(text)) !== null) {
+    hasFence = true;
     if (match.index > cursor) body.append(document.createTextNode(text.slice(cursor, match.index)));
-    const language = match[1].trim();
-    const wrapper = document.createElement("div");
-    wrapper.className = "code-block";
-    const copyButton = document.createElement("button");
-    copyButton.type = "button";
-    copyButton.className = "copy-code-button";
-    copyButton.textContent = "Copy";
-    copyButton.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(match[2]);
-        copyButton.textContent = "Copied";
-        setTimeout(() => { copyButton.textContent = "Copy"; }, 1200);
-      } catch (error) {
-        console.error("Could not copy code:", error);
-      }
-    });
-    const pre = document.createElement("pre");
-    const code = document.createElement("code");
-    code.textContent = match[2];
-    if (language && window.hljs?.getLanguage(language)) code.className = `language-${language}`;
-    window.hljs?.highlightElement(code);
-    pre.append(code);
-    wrapper.append(copyButton, pre);
-    body.append(wrapper);
+    const language = match[1].trim() || inferCodeLanguage(match[2]);
+    const source = match[2];
+    appendCodeBlock(body, source, language);
     cursor = match.index + match[0].length;
   }
   if (cursor < text.length) body.append(document.createTextNode(text.slice(cursor)));
+  if (!hasFence && text.trim()) {
+    body.replaceChildren();
+    appendCodeBlock(body, text, inferCodeLanguage(text));
+  }
+}
+
+function inferCodeLanguage(source) {
+  if (/^\s*(def|class)\s+\w+|^\s*(import|from)\s+[\w.]+/m.test(source)) return "python";
+  if (/^\s*(const|let|var|function|export)\b|=>/.test(source)) return "javascript";
+  if (/<\/?[a-z][\s\S]*>/i.test(source)) return "html";
+  return "";
+}
+
+function appendCodeBlock(body, source, language) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "code-block";
+  const copyButton = document.createElement("button");
+  copyButton.type = "button";
+  copyButton.className = "copy-code-button";
+  copyButton.textContent = "Copy";
+  copyButton.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(source);
+      copyButton.textContent = "Copied";
+      setTimeout(() => { copyButton.textContent = "Copy"; }, 1200);
+    } catch (error) {
+      console.error("Could not copy code:", error);
+    }
+  });
+  const pre = document.createElement("pre");
+  const code = document.createElement("code");
+  code.textContent = source;
+  if (language && window.hljs?.getLanguage(language)) code.className = `language-${language}`;
+  window.hljs?.highlightElement(code);
+  pre.append(code);
+  wrapper.append(copyButton, pre);
+  body.append(wrapper);
+}
+
+function renderMathResponse(body, text) {
+  body.replaceChildren();
+  const formatted = text.replace(/(\d)\s*\*\s*(?=\d)/g, "$1 × ");
+  const lines = formatted.split("\n");
+  let finalLineIndex = -1;
+  lines.forEach((line, index) => {
+    if (line.trim()) finalLineIndex = index;
+  });
+  lines.forEach((line, index) => {
+    if (index === finalLineIndex && line.trim()) {
+      const finalAnswer = document.createElement("strong");
+      finalAnswer.className = "math-final-answer";
+      finalAnswer.textContent = line;
+      body.append(finalAnswer);
+    } else {
+      body.append(document.createTextNode(line));
+    }
+    if (index < lines.length - 1) body.append(document.createElement("br"));
+  });
 }
 
 function showTypingIndicator(body) {
@@ -389,6 +615,36 @@ function showTypingIndicator(body) {
   }
   body.append(indicator);
   return indicator;
+}
+
+function setSelectedImage(dataUrl) {
+  selectedImageDataUrl = dataUrl;
+  const preview = document.getElementById("image-preview");
+  const thumbnail = document.getElementById("image-preview-thumbnail");
+  const fileInput = document.getElementById("image-input");
+  if (dataUrl) {
+    thumbnail.src = dataUrl;
+    preview.hidden = false;
+  } else {
+    thumbnail.removeAttribute("src");
+    preview.hidden = true;
+    if (fileInput) fileInput.value = "";
+  }
+}
+
+function readImageAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      if (typeof reader.result !== "string") {
+        reject(new Error("The selected image could not be read."));
+        return;
+      }
+      resolve(reader.result);
+    }, { once: true });
+    reader.addEventListener("error", () => reject(reader.error || new Error("The selected image could not be read.")), { once: true });
+    reader.readAsDataURL(file);
+  });
 }
 
 function createLoaderOptions(device, dtype) {
@@ -413,9 +669,27 @@ async function initializeChatPage() {
     return;
   }
 
-  const modelSelect = document.getElementById("model-select");
-  if (modelSelect) modelSelect.value = getSelectedTierKey();
-  messages = loadConversation();
+  loadChats();
+  const activeChat = chats.find((chat) => chat.id === activeChatId);
+  const requestedTier = activeChat?.model;
+  const initialTier = Object.hasOwn(MODEL_TIERS, requestedTier) && canUseTier(requestedTier)
+    ? requestedTier
+    : "lite";
+  try {
+    localStorage.setItem(MODEL_KEY, initialTier);
+  } catch (error) {
+    console.error("Could not restore the chat model:", error);
+  }
+  setSelectedMode(["chat", "maths", "code"].includes(activeChat?.mode) ? activeChat.mode : "chat");
+  if (!canUseTier(getSelectedTierKey())) {
+    try {
+      localStorage.setItem(MODEL_KEY, "lite");
+    } catch (error) {
+      console.error("Could not reset the unavailable model selection:", error);
+    }
+  }
+  updateTierButtons();
+  saveChats();
   renderConversation(messages);
 
   try {
@@ -570,14 +844,14 @@ function deleteLocalAccount() {
   usernameInput.focus();
 }
 
-async function switchModel(tierKey, modelSelect) {
+async function switchModel(tierKey) {
   if (!canUseTier(tierKey)) {
-    modelSelect.value = getSelectedTierKey();
     showNotice("Upgrade to Pro");
     const upgradeModal = document.getElementById("upgrade-modal");
     if (upgradeModal) upgradeModal.showModal();
     return;
   }
+  if (tierKey === getSelectedTierKey()) return;
 
   const tier = MODEL_TIERS[tierKey];
   const previousGenerator = generator;
@@ -592,6 +866,8 @@ async function switchModel(tierKey, modelSelect) {
   } catch (error) {
     console.error("Could not save the selected model:", error);
   }
+  updateTierButtons(tierKey);
+  saveChats();
 
   loadingScreen.hidden = false;
   loadingStatus.textContent = `Loading ${tier.label} model… 0%`;
@@ -619,14 +895,15 @@ async function switchModel(tierKey, modelSelect) {
   } catch (error) {
     console.error("Model switch failed:", error);
     generator = previousGenerator;
-    modelSelect.value = previousTierKey;
+    updateTierButtons(previousTierKey);
     try {
       localStorage.setItem(MODEL_KEY, previousTierKey);
     } catch (storageError) {
       console.error("Could not restore the model selection:", storageError);
     }
+    saveChats();
     showNotice(`Codr couldn't load ${tier.label}: ${error.message || error}`);
-    setModelStatus("Unavailable", "error");
+    setModelStatus(`${MODEL_TIERS[previousTierKey].label} Ready`, "ready");
   } finally {
     loadingScreen.hidden = true;
     isGenerating = false;
@@ -638,14 +915,20 @@ function initializeChatEvents() {
   const composer = document.getElementById("composer");
   const messageInput = document.getElementById("message-input");
   const sendButton = document.getElementById("send-button");
+  const attachButton = document.getElementById("attach-button");
+  const imageInput = document.getElementById("image-input");
+  const removeImageButton = document.getElementById("remove-image");
   const clearButton = document.getElementById("clear-chat");
   const conversation = document.getElementById("conversation");
   const upgradeModal = document.getElementById("upgrade-modal");
   const upgradeClose = document.getElementById("upgrade-close");
   const modalSubscribeButton = document.getElementById("modal-subscribe-button");
   const upgradeButton = document.querySelector(".upgrade-button");
-  const modelSelect = document.getElementById("model-select");
+  const tierButtons = Array.from(document.querySelectorAll(".tier-button"));
   const modeButtons = Array.from(document.querySelectorAll(".mode-button"));
+  const sidebar = document.getElementById("chat-sidebar");
+  const sidebarToggle = document.getElementById("sidebar-toggle");
+  const newChatButton = document.getElementById("new-chat");
 
   if (upgradeButton && upgradeModal) {
     upgradeButton.addEventListener("click", (event) => {
@@ -661,50 +944,74 @@ function initializeChatEvents() {
     subscribeToPro();
     upgradeModal.close();
   });
-  if (modelSelect) {
-    modelSelect.value = getSelectedTierKey();
-    modelSelect.addEventListener("change", () => switchModel(modelSelect.value, modelSelect));
-  }
+  updateTierButtons();
+  tierButtons.forEach((button) => {
+    button.addEventListener("click", () => switchModel(button.dataset.tier));
+  });
   const initialMode = getSelectedMode();
   modeButtons.forEach((button) => {
     const active = button.dataset.mode === initialMode;
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
     button.addEventListener("click", () => {
-      const nextMode = button.dataset.mode;
-      try {
-        localStorage.setItem(MODE_KEY, nextMode);
-      } catch (error) {
-        console.error("Could not save the response mode:", error);
-      }
-      modeButtons.forEach((item) => {
-        const selected = item === button;
-        item.classList.toggle("active", selected);
-        item.setAttribute("aria-pressed", String(selected));
-      });
+      setSelectedMode(button.dataset.mode);
+      saveChats();
     });
   });
+  newChatButton?.addEventListener("click", () => {
+    startNewChat();
+    sidebar?.classList.remove("open");
+    sidebarToggle?.setAttribute("aria-expanded", "false");
+  });
+  sidebarToggle?.addEventListener("click", () => {
+    const expanded = sidebarToggle.getAttribute("aria-expanded") !== "true";
+    sidebarToggle.setAttribute("aria-expanded", String(expanded));
+    sidebar?.classList.toggle("open", expanded);
+  });
+  attachButton?.addEventListener("click", () => imageInput.click());
+  imageInput?.addEventListener("change", async () => {
+    const file = imageInput.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      showNotice("Choose a valid image file.");
+      imageInput.value = "";
+      return;
+    }
+    try {
+      hideNotice();
+      setSelectedImage(await readImageAsDataUrl(file));
+    } catch (error) {
+      console.error("Could not load the selected image:", error);
+      showNotice("Codr couldn't load that image. Please try another file.");
+    }
+  });
+  removeImageButton?.addEventListener("click", () => setSelectedImage(""));
 
   composer.addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = messageInput.value.trim();
-    if (!text || !generator || !account || isGenerating) return;
+    if ((!text && !selectedImageDataUrl) || !generator || !account || isGenerating) return;
     const tierKey = getSelectedTierKey();
     if (!canUseTier(tierKey)) {
       showNotice("Upgrade to Pro");
       document.getElementById("upgrade-modal")?.showModal();
       return;
     }
-    const messageCost = estimateTokens(text) * getSelectedTier().cost;
-    if (!isOwner() && account.tokens < messageCost) return;
-
     hideNotice();
-    messages.push({ role: "user", content: text });
-    saveConversation();
+    const userMessage = {
+      role: "user",
+      content: text || "I attached an image.",
+      ...(selectedImageDataUrl ? { image: selectedImageDataUrl } : {})
+    };
+    const messageCost = estimateTokens(userMessage.content) * getSelectedTier().cost;
+    if (!isOwner() && account.tokens < messageCost) return;
+    messages.push(userMessage);
+    saveChats();
     isGenerating = true;
     deductTokens(messageCost);
-    appendMessage("user", text);
+    appendMessage("user", userMessage.content, userMessage.image);
     messageInput.value = "";
+    setSelectedImage("");
     messageInput.style.height = "auto";
     updateComposerState();
     setModelStatus("Thinking", "thinking");
@@ -728,10 +1035,17 @@ function initializeChatEvents() {
     });
 
     try {
-      const modePrompt = getModeSystemPrompt();
-      const generationMessages = modePrompt
-        ? [{ role: "system", content: modePrompt }, ...messages]
-        : messages;
+      // TODO: add vision support when switching to a multimodal model
+      const modelMessages = messages.map(({ role, content, image }) => ({
+        role,
+        content: image
+          ? `${content}\n[An image is attached, but this text-only model cannot view it. Ask the user to describe it if necessary.]`
+          : content
+      }));
+      const generationMessages = [
+        { role: "system", content: getModeSystemPrompt() },
+        ...modelMessages
+      ];
       const result = await generator(generationMessages, {
         max_new_tokens: 128,
         temperature: 0.7,
@@ -742,16 +1056,18 @@ function initializeChatEvents() {
         ? generated[generated.length - 1].content
         : generated;
       if (getSelectedMode() === "code") renderCodeResponse(body, reply);
+      else if (getSelectedMode() === "maths") renderMathResponse(body, reply);
       else body.textContent = reply;
       messages.push({ role: "assistant", content: reply });
-      saveConversation();
+      saveChats();
     } catch (error) {
       console.error("Text generation failed:", error);
       typingIndicator.remove();
       if (streamedText) {
         if (getSelectedMode() === "code") renderCodeResponse(body, streamedText);
+        else if (getSelectedMode() === "maths") renderMathResponse(body, streamedText);
         messages.push({ role: "assistant", content: streamedText });
-        saveConversation();
+        saveChats();
       } else {
         body.closest(".message-row").remove();
       }
@@ -779,7 +1095,7 @@ function initializeChatEvents() {
     if (isGenerating) return;
     hideNotice();
     messages = [];
-    saveConversation();
+    saveChats();
     renderConversation(messages);
     messageInput.focus();
   });
