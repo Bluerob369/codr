@@ -282,6 +282,11 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(5px
 .current-plan-badge { position: absolute; top: 10px; right: 12px; color: var(--accent); font-size: 7px; font-weight: 700; letter-spacing: .6px; }
 .account-plans .form-error { margin: 12px 0 0; }
 .account-plans .demo-disclaimer { margin-top: 15px; }
+.account-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 20px; border: 1px solid #342626; border-radius: 10px; background: #171414; }
+.account-danger-zone h2 { margin: 0; color: #ddd; font-size: 12px; font-weight: 600; }
+.account-danger-zone p { margin: 6px 0 0; color: #858080; font-size: 10px; line-height: 1.5; }
+.delete-account-button { flex: 0 0 auto; padding: 8px 11px; border: 1px solid rgb(255 104 104 / 28%); border-radius: 7px; background: rgb(255 104 104 / 7%); color: #ff8989; cursor: pointer; font: inherit; font-size: 10px; transition: background 150ms ease, border-color 150ms ease; }
+.delete-account-button:hover { border-color: rgb(255 104 104 / 55%); background: rgb(255 104 104 / 12%); }
 
 @keyframes border-drift { 0%, 100% { background-position: 0 0, 0% 50%; } 50% { background-position: 0 0, 100% 50%; } }
 @keyframes message-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
@@ -322,6 +327,7 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(5px
   .account-plans .plan-card { min-height: 190px; padding: 16px 13px; }
   .account-plans .plan-price { font-size: 17px; }
   .account-plans .plan-tokens { line-height: 1.5; }
+  .account-danger-zone { align-items: flex-start; flex-direction: column; padding: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

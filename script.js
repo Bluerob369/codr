@@ -29,6 +29,7 @@ const accountPagePlan = document.getElementById("account-page-plan");
 const freeCurrentBadge = document.getElementById("free-current-badge");
 const proCurrentBadge = document.getElementById("pro-current-badge");
 const subscribeButton = document.getElementById("subscribe-button");
+const deleteAccountButton = document.getElementById("delete-account");
 const upgradeError = document.getElementById("upgrade-error");
 
 let plan = loadPlan();
@@ -428,11 +429,41 @@ function subscribeToPro() {
 function initializeAccountPage() {
   accountForm.addEventListener("submit", handleAccountCreate);
   subscribeButton.addEventListener("click", subscribeToPro);
+  deleteAccountButton.addEventListener("click", deleteLocalAccount);
   updateAccountDisplay();
   if (!account) usernameInput.focus();
   if (account && window.location.hash === "#plans") {
     document.getElementById("plans").scrollIntoView();
   }
+}
+
+function deleteLocalAccount() {
+  if (!account) return;
+  const confirmed = window.confirm(
+    "Delete your local Codr profile and plan? You can create a new account afterward. Saved chat history will be kept."
+  );
+  if (!confirmed) return;
+
+  try {
+    localStorage.removeItem(ACCOUNT_KEY);
+    localStorage.removeItem(PLAN_KEY);
+  } catch (error) {
+    console.error("Could not delete the local account:", error);
+    showNotice("Codr couldn't delete your saved account from this browser.");
+    return;
+  }
+
+  account = null;
+  plan = "free";
+  usernameInput.value = "";
+  displayNameInput.value = "";
+  accountError.textContent = "";
+  accountError.hidden = true;
+  upgradeError.textContent = "";
+  upgradeError.hidden = true;
+  updateAccountDisplay();
+  hideNotice();
+  usernameInput.focus();
 }
 
 function initializeChatEvents() {
