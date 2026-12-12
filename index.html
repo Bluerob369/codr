@@ -3,131 +3,89 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Codr</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      font-family: system-ui, sans-serif;
-      background: #080b09;
-      color: #e7eee8;
-    }
-
-    body { max-width: 720px; margin: 0 auto; padding: 2rem 1rem; }
-    h1 { margin: 0; color: #48e078; }
-    #status { min-height: 1.5em; color: #a4b3a7; }
-    #bar { height: 8px; overflow: hidden; border-radius: 4px; background: #263129; }
-    #fill { width: 0%; height: 100%; border-radius: inherit; background: #48e078; transition: width 0.2s; }
-    #chat { height: min(55vh, 480px); min-height: 240px; overflow-y: auto; margin: 1rem 0; padding: 1rem; border: 1px solid #29342c; border-radius: 8px; }
-    .msg { margin: 0 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-    .user { color: #71baff; }
-    .bot { color: #6bea91; }
-    .composer { display: flex; gap: 0.5rem; }
-    input { flex: 1; min-width: 0; padding: 0.7rem; border: 1px solid #39463c; border-radius: 6px; background: #151b16; color: #fff; font: inherit; }
-    button { padding: 0.7rem 1rem; border: 0; border-radius: 6px; background: #48e078; color: #071009; cursor: pointer; font: inherit; font-weight: 700; }
-    button:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
-    @media (max-width: 480px) { body { padding: 1.25rem 0.75rem; } }
-  </style>
+  <meta name="theme-color" content="#0d0d0d">
+  <meta name="description" content="Codr is a private, local AI assistant that runs in your browser.">
+  <title>Codr — Local AI Chat</title>
+  <link rel="icon" type="image/svg+xml" href="./logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-  <h1>Codr</h1>
-  <p id="status" role="status" aria-live="polite">Loading model... 0%</p>
-  <div id="bar" role="progressbar" aria-label="Model download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-    <div id="fill"></div>
+  <div class="loading-screen" id="loading-screen" role="status" aria-live="polite">
+    <div class="loading-content">
+      <svg class="loading-logo" viewBox="0 0 48 48" role="img" aria-label="Codr">
+        <rect x="2" y="2" width="44" height="44" rx="13" fill="#141a17" stroke="#00ff88" stroke-opacity=".35" />
+        <path d="m17 16 9 8-9 8" fill="none" stroke="#00ff88" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" />
+        <path d="M29 32h7" fill="none" stroke="#00ff88" stroke-linecap="round" stroke-width="3.5" />
+      </svg>
+      <p class="loading-title">Preparing Codr</p>
+      <p class="loading-copy" id="loading-status">Loading your local AI model… 0%</p>
+      <div class="progress-track" role="progressbar" aria-label="Model download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <p class="loading-hint">The model runs locally in your browser. First load may take a moment.</p>
+    </div>
   </div>
-  <div id="chat" aria-live="polite" aria-label="Conversation"></div>
-  <form id="composer" class="composer">
-    <input id="msg" type="text" placeholder="Type a message..." aria-label="Message" autocomplete="off" disabled>
-    <button id="send" type="submit" disabled>Send</button>
-  </form>
 
-  <script type="module">
-    import { pipeline } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Codr home">
+        <svg class="brand-logo" viewBox="0 0 48 48" role="img" aria-label="Codr logo">
+          <rect x="2" y="2" width="44" height="44" rx="13" fill="#141a17" stroke="#00ff88" stroke-opacity=".35" />
+          <path d="m17 16 9 8-9 8" fill="none" stroke="#00ff88" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" />
+          <path d="M29 32h7" fill="none" stroke="#00ff88" stroke-linecap="round" stroke-width="3.5" />
+        </svg>
+        <span class="brand-name">Codr</span>
+        <span class="brand-tag">LOCAL AI</span>
+      </a>
+      <div class="topbar-actions">
+        <span class="runtime-badge" id="runtime-badge" hidden></span>
+        <span class="model-status" id="model-status"><span class="status-dot"></span><span class="status-label">Loading</span></span>
+        <button class="clear-button" id="clear-chat" type="button" disabled>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M8 5V3h4v2m3 0-.8 11H5.8L5 5m3 3v5m4-5v5" /></svg>
+          <span>Clear chat</span>
+        </button>
+      </div>
+    </header>
 
-    const status = document.getElementById("status");
-    const bar = document.getElementById("bar");
-    const fill = document.getElementById("fill");
-    const chat = document.getElementById("chat");
-    const input = document.getElementById("msg");
-    const sendButton = document.getElementById("send");
-    const composer = document.getElementById("composer");
-    const messages = [];
-    let generator;
-    let isGenerating = false;
+    <section class="chat-panel" aria-label="Chat with Codr">
+      <div class="chat-heading">
+        <div>
+          <p class="eyebrow">YOUR PRIVATE AI</p>
+          <h1>A little help, right here.</h1>
+          <p class="heading-copy">Ask anything. Your conversation stays in this browser.</p>
+        </div>
+        <div class="token-counter" aria-live="polite">
+          <span class="token-label">SESSION TOKENS</span>
+          <span class="token-value" id="token-count">0</span>
+        </div>
+      </div>
 
-    function updateProgress(percent) {
-      const progress = Math.max(0, Math.min(100, Math.round(percent)));
-      fill.style.width = `${progress}%`;
-      bar.setAttribute("aria-valuenow", String(progress));
-      status.textContent = `Loading model... ${progress}%`;
-    }
+      <div class="notice" id="notice" role="alert" hidden></div>
+      <div class="conversation" id="conversation" aria-live="polite" aria-label="Conversation">
+        <div class="welcome-message" id="welcome-message">
+          <div class="welcome-mark" aria-hidden="true">✳</div>
+          <p class="welcome-title">What can I help you with?</p>
+          <p class="welcome-copy">Start a conversation with Codr. Your messages are processed on your device.</p>
+        </div>
+      </div>
 
-    function appendMessage(role, text) {
-      const message = document.createElement("div");
-      message.className = `msg ${role}`;
-      message.textContent = `${role === "user" ? "You" : "Codr"}: ${text}`;
-      chat.append(message);
-      chat.scrollTop = chat.scrollHeight;
-    }
+      <form class="composer" id="composer">
+        <label class="sr-only" for="message-input">Your message</label>
+        <textarea id="message-input" name="message" rows="1" placeholder="Message Codr…" autocomplete="off" disabled></textarea>
+        <div class="composer-footer">
+          <p class="composer-hint">Enter to send <span>·</span> Shift + Enter for a new line</p>
+          <button class="send-button" id="send-button" type="submit" disabled aria-label="Send message">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h13m-5-5 5 5-5 5" /></svg>
+          </button>
+        </div>
+      </form>
+      <p class="privacy-note">Powered by SmolLM2 · Runs locally in your browser</p>
+    </section>
+  </main>
 
-    async function initialize() {
-      try {
-        generator = await pipeline("text-generation", "smolai/SmolLM2-135M-Instruct", {
-          device: "webgpu",
-          dtype: "q4f16",
-          progress_callback: (info) => {
-            if (info.status === "progress" && typeof info.progress === "number") {
-              updateProgress(info.progress);
-            }
-          }
-        });
-        updateProgress(100);
-        status.textContent = "✅ Ready";
-        input.disabled = false;
-        sendButton.disabled = false;
-        input.focus();
-      } catch (error) {
-        status.textContent = `Unable to load model: ${error.message || error}`;
-        console.error("Model initialization failed:", error);
-      }
-    }
-
-    composer.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      const text = input.value.trim();
-      if (!text || !generator || isGenerating) return;
-
-      input.value = "";
-      input.disabled = true;
-      sendButton.disabled = true;
-      isGenerating = true;
-      appendMessage("user", text);
-      messages.push({ role: "user", content: text });
-      status.textContent = "Thinking...";
-
-      try {
-        const result = await generator(messages, {
-          max_new_tokens: 128,
-          temperature: 0.7
-        });
-        const generated = result[0].generated_text;
-        const reply = Array.isArray(generated)
-          ? generated[generated.length - 1].content
-          : generated;
-        messages.push({ role: "assistant", content: reply });
-        appendMessage("bot", reply);
-        status.textContent = "✅ Ready";
-      } catch (error) {
-        status.textContent = `Generation failed: ${error.message || error}`;
-        console.error("Text generation failed:", error);
-      } finally {
-        isGenerating = false;
-        input.disabled = false;
-        sendButton.disabled = false;
-        input.focus();
-      }
-    });
-
-    initialize();
-  </script>
+  <script type="module" src="./script.js"></script>
 </body>
 </html>
