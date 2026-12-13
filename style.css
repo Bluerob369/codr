@@ -375,3 +375,33 @@ dialog.modal::backdrop { background: rgb(0 0 0 / 72%); backdrop-filter: blur(5px
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
+
+/* ===== Paste this at the very bottom of style.css ===== */
+
+/* bin icon (bin.svg is turned light grey so it shows on the dark sidebar) */
+.delete-chat-button img { display: block; width: 14px; height: 14px; margin: auto; opacity: .7; filter: brightness(0) invert(.65); }
+.delete-chat-button:hover img { opacity: 1; filter: brightness(0) invert(.55) sepia(1) saturate(6) hue-rotate(-20deg); }
+
+/* three-dots button */
+.chat-menu-button { display: none; width: 27px; height: 27px; flex: 0 0 27px; border: 0; background: transparent; color: #888; cursor: pointer; font-size: 16px; line-height: 1; }
+.chat-menu-button:hover { color: #fff; }
+.chat-history-item:hover .chat-menu-button, .chat-folder-header:hover .chat-menu-button, .chat-menu-button:focus-visible { display: block; }
+
+/* phones have no hover, so always show the buttons */
+@media (hover: none) {
+  .chat-menu-button, .delete-chat-button { display: block; }
+}
+
+/* pop-up menu */
+.chat-menu { position: fixed; z-index: 20; display: flex; min-width: 170px; max-width: 240px; flex-direction: column; padding: 5px; border: 1px solid #343434; border-radius: 9px; background: #1a1a1a; box-shadow: 0 14px 40px rgb(0 0 0 / 55%); }
+.chat-menu-item { overflow: hidden; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: #ccc; cursor: pointer; font-size: 11px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.chat-menu-item:hover { background: #262626; color: #fff; }
+.chat-menu-item.danger { color: #ff8989; }
+.chat-menu-item.danger:hover { background: rgb(255 104 104 / 10%); }
+
+/* folders */
+.chat-folder { margin-bottom: 4px; }
+.chat-folder-header { display: flex; align-items: center; border-radius: 5px; }
+.chat-folder-header:hover { background: #181818; }
+.chat-folder-toggle { min-width: 0; flex: 1; overflow: hidden; padding: 9px 7px; border: 0; background: transparent; color: #bbb; cursor: pointer; font-size: 10px; font-weight: 600; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.chat-folder-chats { margin-left: 10px; padding-left: 6px; border-left: 1px solid #2a2a2a; }

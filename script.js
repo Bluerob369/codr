@@ -6,6 +6,7 @@ const CHATS_KEY = "codr_chats";
 const ACTIVE_CHAT_KEY = "codr_active_chat";
 const MODEL_KEY = "codr_model";
 const MODE_KEY = "codr_mode";
+const FOLDERS_KEY = "codr_folders";
 const FREE_TOKEN_LIMIT = 1000;
 const PRO_TOKEN_LIMIT = 3000;
 const SEEDED_OWNER = Object.freeze({ username: "Bluerob369", role: "owner", tokens: Infinity });
@@ -17,7 +18,7 @@ const MODEL_TIERS = Object.freeze({
   // Check this id exists on huggingface.co before shipping.
   heavy: Object.freeze({ label: "Heavy", modelId: "onnx-community/Llama-3.2-1B-Instruct", cost: 5 })
 });
-const BASE_SYSTEM_PROMPT = "You are Codr, a custom AI made by Bluerob369. Be short and direct. You are good at code and maths. If you don't know something, say so briefly.";
+const BASE_SYSTEM_PROMPT = "You are Codr, an AI made by Bluerob369. Answer in 1 to 3 short sentences unless asked for more. Stay on topic. Never repeat yourself. Do not ask follow-up questions. If you don't know, say \"not sure\".";
 
 const page = document.body.dataset.page;
 const accountControls = document.getElementById("account-controls");
@@ -95,6 +96,8 @@ let chats = [];
 let activeChatId = null;
 let selectedImageDataUrl = "";
 let isGenerating = false;
+let folders = [];
+const closedFolders = new Set();
 
 const fmt = (n) => new Intl.NumberFormat().format(n);
 
@@ -218,6 +221,12 @@ function loadChats() {
       ? saved.filter((c) => c && typeof c.id === "string" && Array.isArray(c.messages))
       : [];
     if (chats.length === 0) chats.push(createChatRecord(loadLegacyConversation()));
+    try {
+      const savedFolders = JSON.parse(localStorage.getItem(FOLDERS_KEY) || "[]");
+      folders = Array.isArray(savedFolders) ? savedFolders.filter((f) => typeof f === "string") : [];
+    } catch (error) {
+      folders = [];
+    }
 
     const savedActiveId = localStorage.getItem(ACTIVE_CHAT_KEY);
     activeChatId = chats.some((c) => c.id === savedActiveId) ? savedActiveId : chats[0].id;
@@ -240,8 +249,10 @@ function saveChats() {
       activeChat.model = getSelectedTierKey();
       activeChat.mode = getSelectedMode();
       activeChat.timestamp = Date.now();
-      const firstUser = messages.find((m) => m.role === "user");
-      activeChat.title = firstUser ? firstUser.content.slice(0, 30) : "New chat";
+      if (!activeChat.customTitle) {
+        const firstUser = messages.find((m) => m.role === "user");
+        activeChat.title = firstUser ? firstUser.content.slice(0, 30) : "New chat";
+      }
     }
     // Images are kept in memory only; saving them would fill localStorage.
     const lean = chats.map((c) => ({
@@ -249,6 +260,7 @@ function saveChats() {
       messages: c.messages.map(({ image, ...rest }) => (image ? { ...rest, hadImage: true } : rest))
     }));
     localStorage.setItem(CHATS_KEY, JSON.stringify(lean));
+    localStorage.setItem(FOLDERS_KEY, JSON.stringify(folders));
     if (activeChatId) localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
     renderChatList();
   } catch (error) {
@@ -277,6 +289,17 @@ function getSelectedMode() {
   } catch (error) {
     return "chat";
   }
+}
+
+function getGenerationOptions(mode) {
+  const maxTokens = { chat: 120, maths: 200, code: 320 }[mode] || 120;
+  return {
+    max_new_tokens: maxTokens,
+    do_sample: true,
+    temperature: mode === "chat" ? 0.4 : 0.3,
+    top_p: 0.9,
+    repetition_penalty: 1.15
+  };
 }
 
 function getModeSystemPrompt(mode = getSelectedMode()) {
@@ -442,7 +465,10 @@ function cleanChatReply(text) {
     if (key) seen.add(key);
     out.push(line);
   }
-  return out.join("\n").trim();
+  let result = out.join("\n").trim();
+  const complete = result.match(/^[\s\S]*[.!?]/);
+  if (complete && complete[0].length > result.length * 0.5) result = complete[0];
+  return result;
 }
 
 function cleanReply(text, mode) {
@@ -467,31 +493,185 @@ function renderConversation(list) {
   conversation.scrollTop = conversation.scrollHeight;
 }
 
+/* ---------- history sidebar: menu, rename, folders ---------- */
+
+function closeChatMenu() {
+  document.getElementById("chat-menu")?.remove();
+}
+document.addEventListener("click", closeChatMenu);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeChatMenu(); });
+
+function openMenu(anchor, items) {
+  closeChatMenu();
+  const menu = document.createElement("div");
+  menu.id = "chat-menu";
+  menu.className = "chat-menu";
+  menu.setAttribute("role", "menu");
+  for (const item of items) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `chat-menu-item${item.danger ? " danger" : ""}`;
+    button.setAttribute("role", "menuitem");
+    button.textContent = item.label;
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeChatMenu();
+      item.run();
+    });
+    menu.append(button);
+  }
+  document.body.append(menu);
+  const rect = anchor.getBoundingClientRect();
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8));
+  const top = Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+}
+
+function autoTitle(chat) {
+  const firstUser = chat.messages.find((m) => m.role === "user");
+  return firstUser ? firstUser.content.slice(0, 30) : "New chat";
+}
+
+function renameChat(chat) {
+  const name = window.prompt("Rename chat", chat.title || "");
+  if (name === null) return;
+  const title = name.trim();
+  if (title) {
+    chat.title = title.slice(0, 60);
+    chat.customTitle = true;
+  } else {
+    chat.title = autoTitle(chat);
+    chat.customTitle = false;
+  }
+  saveChats();
+}
+
+function moveChat(chat, folder) {
+  chat.folder = folder;
+  if (folder && !folders.includes(folder)) folders.push(folder);
+  if (folder) closedFolders.delete(folder);
+  saveChats();
+}
+
+function newFolderFor(chat) {
+  const name = window.prompt("Folder name");
+  const folder = name?.trim().slice(0, 30);
+  if (!folder) return;
+  moveChat(chat, folder);
+}
+
+function renameFolder(oldName) {
+  const name = window.prompt("Rename folder", oldName)?.trim().slice(0, 30);
+  if (!name || name === oldName || folders.includes(name)) return;
+  folders = folders.map((f) => (f === oldName ? name : f));
+  chats.forEach((c) => { if (c.folder === oldName) c.folder = name; });
+  saveChats();
+}
+
+function deleteFolder(name) {
+  folders = folders.filter((f) => f !== name);
+  chats.forEach((c) => { if (c.folder === name) c.folder = ""; });
+  saveChats();
+}
+
+function chatMenuItems(chat) {
+  const items = [{ label: "Rename", run: () => renameChat(chat) }];
+  for (const folder of folders) {
+    if (folder !== chat.folder) items.push({ label: `Move to ${folder}`, run: () => moveChat(chat, folder) });
+  }
+  items.push({ label: "New folder…", run: () => newFolderFor(chat) });
+  if (chat.folder) items.push({ label: "Remove from folder", run: () => moveChat(chat, "") });
+  items.push({ label: "Delete", danger: true, run: () => deleteChat(chat.id) });
+  return items;
+}
+
+function makeChatItem(chat) {
+  const item = document.createElement("div");
+  item.className = `chat-history-item${chat.id === activeChatId ? " active" : ""}`;
+
+  const openButton = document.createElement("button");
+  openButton.className = "chat-history-open";
+  openButton.type = "button";
+  openButton.textContent = chat.title || "New chat";
+  openButton.title = chat.title || "New chat";
+  openButton.addEventListener("click", () => openChat(chat.id));
+
+  const menuButton = document.createElement("button");
+  menuButton.className = "chat-menu-button";
+  menuButton.type = "button";
+  menuButton.textContent = "⋯";
+  menuButton.setAttribute("aria-label", `Options for ${chat.title || "New chat"}`);
+  menuButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openMenu(menuButton, chatMenuItems(chat));
+  });
+
+  const deleteButton = document.createElement("button");
+  deleteButton.className = "delete-chat-button";
+  deleteButton.type = "button";
+  deleteButton.setAttribute("aria-label", `Delete ${chat.title || "New chat"}`);
+  const binIcon = document.createElement("img");
+  binIcon.src = "./bin.svg";
+  binIcon.alt = "";
+  deleteButton.append(binIcon);
+  deleteButton.addEventListener("click", (event) => {
+    event.stopPropagation();
+    deleteChat(chat.id);
+  });
+
+  item.append(openButton, menuButton, deleteButton);
+  return item;
+}
+
 function renderChatList() {
   const chatList = document.getElementById("chat-list");
   if (!chatList) return;
   chatList.replaceChildren();
-  for (const chat of [...chats].sort((a, b) => b.timestamp - a.timestamp)) {
-    const item = document.createElement("div");
-    item.className = `chat-history-item${chat.id === activeChatId ? " active" : ""}`;
-    const openButton = document.createElement("button");
-    openButton.className = "chat-history-open";
-    openButton.type = "button";
-    openButton.textContent = chat.title || "New chat";
-    openButton.title = chat.title || "New chat";
-    openButton.addEventListener("click", () => openChat(chat.id));
-    const deleteButton = document.createElement("button");
-    deleteButton.className = "delete-chat-button";
-    deleteButton.type = "button";
-    deleteButton.setAttribute("aria-label", `Delete ${chat.title || "New chat"}`);
-    deleteButton.innerHTML = "&#128465;";
-    deleteButton.addEventListener("click", (event) => {
-      event.stopPropagation();
-      deleteChat(chat.id);
+  const sorted = [...chats].sort((a, b) => b.timestamp - a.timestamp);
+
+  for (const folder of folders) {
+    const inFolder = sorted.filter((c) => c.folder === folder);
+    const closed = closedFolders.has(folder);
+    const group = document.createElement("div");
+    group.className = "chat-folder";
+
+    const header = document.createElement("div");
+    header.className = "chat-folder-header";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "chat-folder-toggle";
+    toggle.textContent = `${closed ? "▸" : "▾"} 📁 ${folder} (${inFolder.length})`;
+    toggle.addEventListener("click", () => {
+      if (closedFolders.has(folder)) closedFolders.delete(folder);
+      else closedFolders.add(folder);
+      renderChatList();
     });
-    item.append(openButton, deleteButton);
-    chatList.append(item);
+    const folderMenu = document.createElement("button");
+    folderMenu.type = "button";
+    folderMenu.className = "chat-menu-button";
+    folderMenu.textContent = "⋯";
+    folderMenu.setAttribute("aria-label", `Options for folder ${folder}`);
+    folderMenu.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openMenu(folderMenu, [
+        { label: "Rename folder", run: () => renameFolder(folder) },
+        { label: "Delete folder (keeps chats)", danger: true, run: () => deleteFolder(folder) }
+      ]);
+    });
+    header.append(toggle, folderMenu);
+    group.append(header);
+
+    if (!closed) {
+      const inner = document.createElement("div");
+      inner.className = "chat-folder-chats";
+      inFolder.forEach((chat) => inner.append(makeChatItem(chat)));
+      group.append(inner);
+    }
+    chatList.append(group);
   }
+
+  sorted.filter((c) => !folders.includes(c.folder)).forEach((chat) => chatList.append(makeChatItem(chat)));
 }
 
 function resetComposerDraft() {
@@ -1007,7 +1187,7 @@ async function sendMessage({ messageInput }) {
 
   try {
     // TODO: add vision support when switching to a multimodal model
-    const modelMessages = messages.map(({ role, content, image, hadImage }) => ({
+    const modelMessages = messages.slice(-6).map(({ role, content, image, hadImage }) => ({
       role,
       content: image || hadImage
         ? `${content}\n[An image is attached, but this text-only model cannot view it. Ask the user to describe it if necessary.]`
@@ -1015,7 +1195,7 @@ async function sendMessage({ messageInput }) {
     }));
     const finalText = await generateInWorker(
       [{ role: "system", content: getModeSystemPrompt(mode) }, ...modelMessages],
-      { max_new_tokens: 256, do_sample: true, temperature: 0.7 },
+      getGenerationOptions(mode),
       onChunk
     );
     finish(finalText || streamedText);
