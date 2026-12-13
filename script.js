@@ -47,7 +47,49 @@ const upgradeError = document.getElementById("upgrade-error"); // only exists on
 let plan = loadPlan();
 let account = loadAccount();
 let generator = null;
-let TextStreamer;
+
+/* ---------- background worker (runs the model) ---------- */
+
+let worker = null;
+const requests = new Map();
+let nextRequestId = 1;
+
+function getWorker() {
+  if (worker) return worker;
+  worker = new Worker("./worker.js?v=codr-5", { type: "module" });
+  worker.addEventListener("message", (event) => {
+    const msg = event.data;
+    const req = requests.get(msg.id);
+    if (!req) return;
+    if (msg.type === "progress") req.onProgress?.(msg.info);
+    else if (msg.type === "chunk") req.onChunk?.(msg.text);
+    else if (msg.type === "loaded" || msg.type === "done") {
+      requests.delete(msg.id);
+      req.resolve(msg);
+    } else if (msg.type === "error") {
+      requests.delete(msg.id);
+      req.reject(new Error(msg.message));
+    }
+  });
+  worker.addEventListener("error", (event) => {
+    for (const req of requests.values()) req.reject(new Error(event.message || "The model worker crashed."));
+    requests.clear();
+  });
+  return worker;
+}
+
+function callWorker(message, handlers = {}) {
+  return new Promise((resolve, reject) => {
+    const id = nextRequestId++;
+    requests.set(id, { resolve, reject, ...handlers });
+    getWorker().postMessage({ ...message, id });
+  });
+}
+
+async function generateInWorker(chatMessages, options, onChunk) {
+  const result = await callWorker({ type: "generate", messages: chatMessages, options }, { onChunk });
+  return result.text;
+}
 let messages = [];
 let chats = [];
 let activeChatId = null;
@@ -662,9 +704,11 @@ function createLoaderOptions(device, dtype) {
 }
 
 async function loadModel(device, dtype, modelId = getSelectedTier().modelId) {
-  const transformers = await import(TRANSFORMERS_URL);
-  TextStreamer = transformers.TextStreamer;
-  return transformers.pipeline("text-generation", modelId, createLoaderOptions(device, dtype));
+  await callWorker(
+    { type: "load", modelId, device, dtype },
+    { onProgress: (info) => updateProgress(info) }
+  );
+  return { ready: true, modelId }; // the real model lives inside the worker
 }
 
 async function loadModelWithFallback(modelId, loadingStatus) {
@@ -938,20 +982,16 @@ async function sendMessage({ messageInput }) {
   let streamedText = "";
   let firstChunk = true;
 
-  const streamer = new TextStreamer(generator.tokenizer, {
-    skip_prompt: true,
-    skip_special_tokens: true,
-    callback_function: (chunk) => {
-      if (!chunk) return;
-      if (firstChunk) {
-        typingIndicator.remove();
-        firstChunk = false;
-      }
-      streamedText += chunk;
-      body.textContent = streamedText; // live preview; formatted version replaces it at the end
-      conversation.scrollTop = conversation.scrollHeight;
+  const onChunk = (chunk) => {
+    if (!chunk) return;
+    if (firstChunk) {
+      typingIndicator.remove();
+      firstChunk = false;
     }
-  });
+    streamedText += chunk;
+    body.textContent = streamedText; // live preview; formatted version replaces it at the end
+    conversation.scrollTop = conversation.scrollHeight;
+  };
 
   const finish = (rawReply) => {
     const reply = cleanReply(String(rawReply ?? ""), mode);
@@ -973,12 +1013,11 @@ async function sendMessage({ messageInput }) {
         ? `${content}\n[An image is attached, but this text-only model cannot view it. Ask the user to describe it if necessary.]`
         : content
     }));
-    const result = await generator(
+    const finalText = await generateInWorker(
       [{ role: "system", content: getModeSystemPrompt(mode) }, ...modelMessages],
-      { max_new_tokens: 256, do_sample: true, temperature: 0.7, streamer }
+      { max_new_tokens: 256, do_sample: true, temperature: 0.7 },
+      onChunk
     );
-    const generated = result[0].generated_text;
-    const finalText = Array.isArray(generated) ? generated[generated.length - 1].content : generated;
     finish(finalText || streamedText);
   } catch (error) {
     console.error("Text generation failed:", error);
