@@ -1,7 +1,7 @@
 const TRANSFORMERS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
 const ACCOUNT_KEY = "codr_account";
 const PLAN_KEY = "codr_plan";
-const CONVERSATION_KEY = "codr.conversation.v1";
+const CONVERSATION_KEY = "codr.conversation.v1"; // legacy, read-only
 const CHATS_KEY = "codr_chats";
 const ACTIVE_CHAT_KEY = "codr_active_chat";
 const MODEL_KEY = "codr_model";
@@ -10,12 +10,14 @@ const FREE_TOKEN_LIMIT = 1000;
 const PRO_TOKEN_LIMIT = 3000;
 const SEEDED_OWNER = Object.freeze({ username: "Bluerob369", role: "owner", tokens: Infinity });
 const LEGACY_OWNER_USERNAME = "Bluerob366";
+const MODES = ["chat", "maths", "code"];
 const MODEL_TIERS = Object.freeze({
   lite: Object.freeze({ label: "Lite", modelId: "HuggingFaceTB/SmolLM2-135M-Instruct", cost: 1 }),
   standard: Object.freeze({ label: "Standard", modelId: "HuggingFaceTB/SmolLM2-360M-Instruct", cost: 2 }),
-  heavy: Object.freeze({ label: "Heavy", modelId: "Xenova/Llama-3.2-1B-Instruct", cost: 5 })
+  // Check this id exists on huggingface.co before shipping.
+  heavy: Object.freeze({ label: "Heavy", modelId: "onnx-community/Llama-3.2-1B-Instruct", cost: 5 })
 });
-const BASE_SYSTEM_PROMPT = "You are Codr. You were made by Bluerob369. You are NOT a generic chatbot. You are Codr, a custom AI. Never say 'I'm a chatbot'. Never say 'designed to help with inquiries'. Never say 'I don't have the capability'. If you don't know an answer, just say 'idk' or 'not sure' and stop. Be short. Be direct. You are good at code and maths.";
+const BASE_SYSTEM_PROMPT = "You are Codr, a custom AI made by Bluerob369. Be short and direct. You are good at code and maths. If you don't know something, say so briefly.";
 
 const page = document.body.dataset.page;
 const accountControls = document.getElementById("account-controls");
@@ -40,11 +42,11 @@ const freeCurrentBadge = document.getElementById("free-current-badge");
 const proCurrentBadge = document.getElementById("pro-current-badge");
 const subscribeButton = document.getElementById("subscribe-button");
 const deleteAccountButton = document.getElementById("delete-account");
-const upgradeError = document.getElementById("upgrade-error");
+const upgradeError = document.getElementById("upgrade-error"); // only exists on account.html
 
 let plan = loadPlan();
 let account = loadAccount();
-let generator;
+let generator = null;
 let TextStreamer;
 let messages = [];
 let chats = [];
@@ -52,22 +54,31 @@ let activeChatId = null;
 let selectedImageDataUrl = "";
 let isGenerating = false;
 
+const fmt = (n) => new Intl.NumberFormat().format(n);
+
 function showNotice(message) {
   if (!notice) return;
   notice.textContent = message;
   notice.hidden = false;
 }
-
 function hideNotice() {
   if (!notice) return;
   notice.textContent = "";
   notice.hidden = true;
 }
+function setUpgradeError(message) {
+  if (!upgradeError) {
+    if (message) showNotice(message);
+    return;
+  }
+  upgradeError.textContent = message || "";
+  upgradeError.hidden = !message;
+}
+
+/* ---------- storage: account + plan ---------- */
 
 function serializeAccount(value) {
-  return JSON.stringify(value, (_key, propertyValue) =>
-    propertyValue === Infinity ? "Infinity" : propertyValue
-  );
+  return JSON.stringify(value, (_k, v) => (v === Infinity ? "Infinity" : v));
 }
 
 function loadPlan() {
@@ -75,7 +86,6 @@ function loadPlan() {
     return localStorage.getItem(PLAN_KEY) === "pro" ? "pro" : "free";
   } catch (error) {
     console.error("Could not read the saved plan:", error);
-    showNotice("Codr couldn't read your saved plan from this browser.");
     return "free";
   }
 }
@@ -87,29 +97,20 @@ function loadAccount() {
     if (typeof saved.username !== "string" || typeof saved.displayName !== "string") {
       throw new Error("Saved account details are incomplete.");
     }
-
-    if (saved.username.toLocaleLowerCase() === LEGACY_OWNER_USERNAME.toLocaleLowerCase()) {
-      const migratedAccount = {
-        username: SEEDED_OWNER.username,
-        displayName: saved.displayName,
-        role: SEEDED_OWNER.role,
-        tokens: SEEDED_OWNER.tokens
-      };
-      saveAccount(migratedAccount);
-      return migratedAccount;
+    const lower = saved.username.toLocaleLowerCase();
+    const ownerAccount = {
+      username: SEEDED_OWNER.username,
+      displayName: saved.displayName,
+      role: SEEDED_OWNER.role,
+      tokens: SEEDED_OWNER.tokens
+    };
+    if (lower === LEGACY_OWNER_USERNAME.toLocaleLowerCase()) {
+      saveAccount(ownerAccount);
+      return ownerAccount;
     }
-
-    const isSeededOwner = saved.role === SEEDED_OWNER.role
-      || saved.username.toLocaleLowerCase() === SEEDED_OWNER.username.toLocaleLowerCase();
-    if (isSeededOwner) {
-      return {
-        username: SEEDED_OWNER.username,
-        displayName: saved.displayName,
-        role: SEEDED_OWNER.role,
-        tokens: SEEDED_OWNER.tokens
-      };
+    if (saved.role === SEEDED_OWNER.role || lower === SEEDED_OWNER.username.toLocaleLowerCase()) {
+      return ownerAccount;
     }
-
     const limit = plan === "pro" ? PRO_TOKEN_LIMIT : FREE_TOKEN_LIMIT;
     const savedTokens = Number(saved.tokens);
     return {
@@ -136,27 +137,30 @@ function saveAccount(value = account) {
   }
 }
 
-function loadConversation() {
+function isOwner() {
+  return account?.role === SEEDED_OWNER.role;
+}
+function tokenLimit() {
+  return plan === "pro" ? PRO_TOKEN_LIMIT : FREE_TOKEN_LIMIT;
+}
+
+/* ---------- storage: chats ---------- */
+
+function loadLegacyConversation() {
   try {
     const saved = JSON.parse(localStorage.getItem(CONVERSATION_KEY) || "[]");
-    if (!Array.isArray(saved)) throw new Error("Saved conversation is not a message list.");
-    return saved.filter((message) =>
-      message
-      && (message.role === "user" || message.role === "assistant")
-      && typeof message.content === "string"
-    );
+    if (!Array.isArray(saved)) return [];
+    return saved.filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string");
   } catch (error) {
-    console.error("Could not restore the saved conversation:", error);
-    showNotice("Codr couldn't restore the saved conversation from this browser.");
     return [];
   }
 }
 
 function createChatRecord(chatMessages = [], model = getSelectedTierKey(), mode = getSelectedMode()) {
-  const firstUserMessage = chatMessages.find((message) => message.role === "user");
+  const firstUser = chatMessages.find((m) => m.role === "user");
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-    title: firstUserMessage ? firstUserMessage.content.slice(0, 30) : "New chat",
+    title: firstUser ? firstUser.content.slice(0, 30) : "New chat",
     messages: chatMessages,
     model,
     mode,
@@ -169,20 +173,13 @@ function loadChats() {
     const saved = JSON.parse(localStorage.getItem(CHATS_KEY) || "null");
     if (saved !== null && !Array.isArray(saved)) throw new Error("Saved chats are not a list.");
     chats = Array.isArray(saved)
-      ? saved.filter((chat) => chat && typeof chat.id === "string" && Array.isArray(chat.messages))
+      ? saved.filter((c) => c && typeof c.id === "string" && Array.isArray(c.messages))
       : [];
-    if (chats.length === 0) {
-      const legacyMessages = loadConversation();
-      chats.push(createChatRecord(legacyMessages));
-    }
+    if (chats.length === 0) chats.push(createChatRecord(loadLegacyConversation()));
 
     const savedActiveId = localStorage.getItem(ACTIVE_CHAT_KEY);
-    activeChatId = chats.some((chat) => chat.id === savedActiveId)
-      ? savedActiveId
-      : chats[0].id;
-    const activeChat = chats.find((chat) => chat.id === activeChatId);
-    messages = activeChat.messages;
-    localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
+    activeChatId = chats.some((c) => c.id === savedActiveId) ? savedActiveId : chats[0].id;
+    messages = chats.find((c) => c.id === activeChatId).messages;
     renderChatList();
   } catch (error) {
     console.error("Could not restore chat history:", error);
@@ -195,18 +192,22 @@ function loadChats() {
 
 function saveChats() {
   try {
-    const activeChat = chats.find((chat) => chat.id === activeChatId);
+    const activeChat = chats.find((c) => c.id === activeChatId);
     if (activeChat) {
       activeChat.messages = messages;
       activeChat.model = getSelectedTierKey();
       activeChat.mode = getSelectedMode();
       activeChat.timestamp = Date.now();
-      const firstUserMessage = messages.find((message) => message.role === "user");
-      activeChat.title = firstUserMessage ? firstUserMessage.content.slice(0, 30) : "New chat";
+      const firstUser = messages.find((m) => m.role === "user");
+      activeChat.title = firstUser ? firstUser.content.slice(0, 30) : "New chat";
     }
-    localStorage.setItem(CHATS_KEY, JSON.stringify(chats));
+    // Images are kept in memory only; saving them would fill localStorage.
+    const lean = chats.map((c) => ({
+      ...c,
+      messages: c.messages.map(({ image, ...rest }) => (image ? { ...rest, hadImage: true } : rest))
+    }));
+    localStorage.setItem(CHATS_KEY, JSON.stringify(lean));
     if (activeChatId) localStorage.setItem(ACTIVE_CHAT_KEY, activeChatId);
-    localStorage.setItem(CONVERSATION_KEY, JSON.stringify(messages));
     renderChatList();
   } catch (error) {
     console.error("Could not save chat history:", error);
@@ -214,28 +215,23 @@ function saveChats() {
   }
 }
 
-function isOwner() {
-  return account?.role === SEEDED_OWNER.role;
-}
+/* ---------- model tier + mode ---------- */
 
 function getSelectedTierKey() {
   try {
     const saved = localStorage.getItem(MODEL_KEY);
     return Object.hasOwn(MODEL_TIERS, saved) ? saved : "lite";
   } catch (error) {
-    console.error("Could not read the saved model:", error);
     return "lite";
   }
 }
-
 function getSelectedTier() {
   return MODEL_TIERS[getSelectedTierKey()];
 }
-
 function getSelectedMode() {
   try {
     const mode = localStorage.getItem(MODE_KEY);
-    return ["chat", "maths", "code"].includes(mode) ? mode : "chat";
+    return MODES.includes(mode) ? mode : "chat";
   } catch (error) {
     return "chat";
   }
@@ -244,19 +240,19 @@ function getSelectedMode() {
 function getModeSystemPrompt(mode = getSelectedMode()) {
   let prompt = BASE_SYSTEM_PROMPT;
   if (mode === "maths") {
-    prompt += " Show step-by-step working. Show the final answer clearly. Use clear equations; write multiplication with ×. Put the final answer in bold.";
+    prompt += " Show step-by-step working. Use clear equations and write multiplication with ×. Put the final answer on the last line in bold.";
   }
   if (mode === "code") {
-    prompt += " Always respond with code. Use proper syntax. Include comments. Put every response inside fenced markdown code blocks.";
+    prompt += " Always respond with code. Use proper syntax and include comments. Put every response inside fenced markdown code blocks.";
   }
   return prompt;
 }
 
+// Pro unlocks Standard and Heavy. Owner unlocks everything.
 function canUseTier(tierKey) {
   if (isOwner()) return true;
   if (tierKey === "lite") return true;
-  if (tierKey === "standard") return plan === "pro";
-  return false;
+  return plan === "pro";
 }
 
 function updateTierButtons(selectedKey = getSelectedTierKey()) {
@@ -267,23 +263,31 @@ function updateTierButtons(selectedKey = getSelectedTierKey()) {
   });
 }
 
-function tokenLimit() {
-  return plan === "pro" ? PRO_TOKEN_LIMIT : FREE_TOKEN_LIMIT;
+function setSelectedMode(mode) {
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch (error) {
+    console.error("Could not save the response mode:", error);
+  }
+  document.querySelectorAll(".mode-button").forEach((button) => {
+    const selected = button.dataset.mode === mode;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
 }
+
+/* ---------- account UI ---------- */
 
 function currentBalanceLabel() {
   if (isOwner()) return "Tokens: ∞";
-  return `Tokens: ${new Intl.NumberFormat().format(account.tokens)}/${new Intl.NumberFormat().format(tokenLimit())}`;
+  return `Tokens: ${fmt(account.tokens)}/${fmt(tokenLimit())}`;
 }
 
 function updateBalanceStyles(element) {
   if (!element) return;
   element.classList.remove("good", "warning", "critical");
-  if (isOwner()) {
-    element.classList.add("good");
-  } else {
-    element.classList.add(account.tokens > 100 ? "good" : account.tokens >= 50 ? "warning" : "critical");
-  }
+  if (isOwner()) element.classList.add("good");
+  else element.classList.add(account.tokens > 100 ? "good" : account.tokens >= 50 ? "warning" : "critical");
 }
 
 function updateAccountDisplay() {
@@ -292,7 +296,6 @@ function updateAccountDisplay() {
     accountName.textContent = account.displayName || account.username;
     accountUsername.textContent = `@${account.username}`;
     tokenBalance.textContent = currentBalanceLabel();
-    tokenBalance.classList.remove("good", "warning", "critical");
     updateBalanceStyles(tokenBalance);
     if (proBadge) proBadge.hidden = plan !== "pro";
   }
@@ -304,23 +307,22 @@ function updateAccountDisplay() {
     subscribeButton.disabled = true;
     return;
   }
-
   accountSetup.hidden = true;
   accountDashboard.hidden = false;
   accountPageName.textContent = account.displayName || account.username;
   accountPageUsername.textContent = `@${account.username}`;
-  accountPageBalance.textContent = isOwner()
-    ? "∞ tokens"
-    : `${new Intl.NumberFormat().format(account.tokens)} / ${new Intl.NumberFormat().format(tokenLimit())}`;
+  accountPageBalance.textContent = isOwner() ? "∞ tokens" : `${fmt(account.tokens)} / ${fmt(tokenLimit())}`;
   accountPagePlan.textContent = isOwner()
     ? "Owner · unlimited tokens"
-    : `${plan === "pro" ? "Pro" : "Free"} plan · ${new Intl.NumberFormat().format(tokenLimit())} tokens/month`;
+    : `${plan === "pro" ? "Pro" : "Free"} plan · ${fmt(tokenLimit())} tokens/month`;
   accountPagePro.hidden = plan !== "pro";
   freeCurrentBadge.hidden = plan !== "free";
   proCurrentBadge.hidden = plan !== "pro";
   updateBalanceStyles(accountPageBalance);
   subscribeButton.disabled = false;
 }
+
+/* ---------- loading UI ---------- */
 
 function updateProgress(info) {
   const progressBar = document.getElementById("progress-bar");
@@ -331,7 +333,6 @@ function updateProgress(info) {
     percent = (info.loaded / info.total) * 100;
   }
   if (typeof percent !== "number" || !Number.isFinite(percent)) return;
-
   const progress = Math.max(0, Math.min(100, Math.round(percent)));
   progressFill.style.width = `${progress}%`;
   progressBar.setAttribute("aria-valuenow", String(progress));
@@ -345,34 +346,11 @@ function setModelStatus(label, state = "") {
   modelStatus.className = `model-status ${state}`.trim();
 }
 
+/* ---------- tokens + composer ---------- */
+
 function estimateTokens(text) {
   const words = text.trim().match(/\S+/g);
   return words ? Math.ceil(words.length * 1.3) : 0;
-}
-
-function cleanReply(text) {
-  text = text.replace(/I'm (not )?a chatbot[^.]*\./gi, "I'm Codr.");
-  text = text.replace(/designed to help with inquiries/gi, "made by Bluerob369");
-  text = text.replace(/I don't have the capability to[^.]*\./gi, "I can't do that.");
-  text = text.replace(/I'm sorry for the misunderstanding/gi, "My bad");
-
-  const apologyCount = (text.match(/sorry|misunderstanding|apologize/gi) || []).length;
-  if (apologyCount > 2) {
-    text = "I don't know that one, try rephrasing.";
-  }
-
-  const sentences = text.split(/(?<=[.!?])\s+/);
-  const seen = new Set();
-  const unique = [];
-  for (const sentence of sentences) {
-    const key = sentence.toLowerCase().replace(/\s+/g, " ").trim();
-    if (!seen.has(key)) {
-      seen.add(key);
-      unique.push(sentence);
-    }
-  }
-
-  return unique.join(" ").trim();
 }
 
 function deductTokens(amount) {
@@ -380,10 +358,9 @@ function deductTokens(amount) {
   account.tokens = Math.max(0, account.tokens - amount);
   saveAccount();
   updateAccountDisplay();
-  updateComposerState();
 }
 
-function updateComposerState() {
+function updateComposerState(focus = false) {
   const composer = document.getElementById("composer");
   if (!composer) return;
   const messageInput = document.getElementById("message-input");
@@ -391,11 +368,10 @@ function updateComposerState() {
   const attachButton = document.getElementById("attach-button");
   const clearButton = document.getElementById("clear-chat");
   const quotaMessage = document.getElementById("quota-message");
-  const tierKey = getSelectedTierKey();
   const canSend = Boolean(
     generator
     && account
-    && canUseTier(tierKey)
+    && canUseTier(getSelectedTierKey())
     && (isOwner() || account.tokens >= getSelectedTier().cost)
     && !isGenerating
   );
@@ -405,21 +381,46 @@ function updateComposerState() {
   clearButton.disabled = !generator || isGenerating;
   sendButton.classList.toggle("thinking", isGenerating);
   quotaMessage.hidden = !account || isOwner() || account.tokens > 0;
-  if (canSend) messageInput.focus();
+  // Only grab focus on desktop, and only when asked (avoids popping the phone keyboard).
+  if (canSend && focus && window.matchMedia("(hover: hover)").matches) messageInput.focus();
 }
 
-function renderConversation(messages) {
+/* ---------- reply cleanup + rendering ---------- */
+
+// Light cleanup for Chat mode only. Keeps newlines and doesn't touch code or maths.
+function cleanChatReply(text) {
+  text = text.replace(/I'm (not )?a chatbot[^.]*\./gi, "I'm Codr.");
+  text = text.replace(/designed to help with inquiries/gi, "made by Bluerob369");
+  const lines = text.split("\n");
+  const seen = new Set();
+  const out = [];
+  for (const line of lines) {
+    const key = line.toLowerCase().replace(/\s+/g, " ").trim();
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(line);
+  }
+  return out.join("\n").trim();
+}
+
+function cleanReply(text, mode) {
+  return mode === "chat" ? cleanChatReply(text) : text.trim();
+}
+
+function renderReply(body, text, mode) {
+  if (mode === "code") renderCodeResponse(body, text);
+  else if (mode === "maths") renderMathResponse(body, text);
+  else body.textContent = text;
+}
+
+function renderConversation(list) {
   const conversation = document.getElementById("conversation");
   const welcomeMessage = document.getElementById("welcome-message");
-  conversation.querySelectorAll(".message-row").forEach((message) => message.remove());
-  welcomeMessage.hidden = messages.length > 0;
-  for (const message of messages) {
+  conversation.querySelectorAll(".message-row").forEach((row) => row.remove());
+  welcomeMessage.hidden = list.length > 0;
+  for (const message of list) {
     const { body } = appendMessage(message.role, message.content, message.image);
-    if (message.role === "assistant" && getSelectedMode() === "code") {
-      renderCodeResponse(body, message.content);
-    } else if (message.role === "assistant" && getSelectedMode() === "maths") {
-      renderMathResponse(body, message.content);
-    }
+    if (message.role === "assistant") renderReply(body, message.content, message.mode || "chat");
   }
   conversation.scrollTop = conversation.scrollHeight;
 }
@@ -428,7 +429,7 @@ function renderChatList() {
   const chatList = document.getElementById("chat-list");
   if (!chatList) return;
   chatList.replaceChildren();
-  for (const chat of [...chats].sort((first, second) => second.timestamp - first.timestamp)) {
+  for (const chat of [...chats].sort((a, b) => b.timestamp - a.timestamp)) {
     const item = document.createElement("div");
     item.className = `chat-history-item${chat.id === activeChatId ? " active" : ""}`;
     const openButton = document.createElement("button");
@@ -451,19 +452,6 @@ function renderChatList() {
   }
 }
 
-function setSelectedMode(mode) {
-  try {
-    localStorage.setItem(MODE_KEY, mode);
-  } catch (error) {
-    console.error("Could not save the response mode:", error);
-  }
-  document.querySelectorAll(".mode-button").forEach((button) => {
-    const selected = button.dataset.mode === mode;
-    button.classList.toggle("active", selected);
-    button.setAttribute("aria-pressed", String(selected));
-  });
-}
-
 function resetComposerDraft() {
   const messageInput = document.getElementById("message-input");
   if (messageInput) {
@@ -473,19 +461,22 @@ function resetComposerDraft() {
   setSelectedImage("");
 }
 
-function openChat(chatId) {
-  if (isGenerating) return;
-  const chat = chats.find((item) => item.id === chatId);
-  if (!chat) return;
-
+function activateChat(chat) {
   activeChatId = chat.id;
   messages = chat.messages;
   resetComposerDraft();
-  const nextTier = canUseTier(chat.model) ? chat.model : "lite";
-  setSelectedMode(["chat", "maths", "code"].includes(chat.mode) ? chat.mode : "chat");
+  setSelectedMode(MODES.includes(chat.mode) ? chat.mode : "chat");
   renderConversation(messages);
+  const nextTier = Object.hasOwn(MODEL_TIERS, chat.model) && canUseTier(chat.model) ? chat.model : "lite";
   if (nextTier !== getSelectedTierKey()) switchModel(nextTier);
   else updateTierButtons(nextTier);
+}
+
+function openChat(chatId) {
+  if (isGenerating) return;
+  const chat = chats.find((c) => c.id === chatId);
+  if (!chat) return;
+  activateChat(chat);
   saveChats();
   document.getElementById("chat-sidebar")?.classList.remove("open");
   document.getElementById("sidebar-toggle")?.setAttribute("aria-expanded", "false");
@@ -504,21 +495,11 @@ function startNewChat() {
 
 function deleteChat(chatId) {
   if (isGenerating) return;
-  chats = chats.filter((chat) => chat.id !== chatId);
+  chats = chats.filter((c) => c.id !== chatId);
+  if (chats.length === 0) chats.push(createChatRecord());
   if (chatId === activeChatId) {
-    if (chats.length === 0) {
-      const newChat = createChatRecord();
-      chats.push(newChat);
-    }
-    const nextChat = [...chats].sort((first, second) => second.timestamp - first.timestamp)[0];
-    activeChatId = nextChat.id;
-    messages = nextChat.messages;
-    resetComposerDraft();
-    const nextTier = canUseTier(nextChat.model) ? nextChat.model : "lite";
-    setSelectedMode(["chat", "maths", "code"].includes(nextChat.mode) ? nextChat.mode : "chat");
-    if (nextTier !== getSelectedTierKey()) switchModel(nextTier);
-    else updateTierButtons(nextTier);
-    renderConversation(messages);
+    const nextChat = [...chats].sort((a, b) => b.timestamp - a.timestamp)[0];
+    activateChat(nextChat);
   }
   saveChats();
 }
@@ -558,7 +539,7 @@ function appendMessage(role, text = "", imageDataUrl = "") {
 
 function renderCodeResponse(body, text) {
   body.textContent = "";
-  const fencePattern = /```([^\n]*)\n([\s\S]*?)```/g;
+  const fencePattern = /```([^\n]*)\n([\s\S]*?)(```|$)/g;
   let cursor = 0;
   let hasFence = false;
   let match;
@@ -566,9 +547,9 @@ function renderCodeResponse(body, text) {
     hasFence = true;
     if (match.index > cursor) body.append(document.createTextNode(text.slice(cursor, match.index)));
     const language = match[1].trim() || inferCodeLanguage(match[2]);
-    const source = match[2];
-    appendCodeBlock(body, source, language);
+    appendCodeBlock(body, match[2], language);
     cursor = match.index + match[0].length;
+    if (match[0].length === 0) break;
   }
   if (cursor < text.length) body.append(document.createTextNode(text.slice(cursor)));
   if (!hasFence && text.trim()) {
@@ -612,22 +593,20 @@ function appendCodeBlock(body, source, language) {
 
 function renderMathResponse(body, text) {
   body.replaceChildren();
-  const formatted = text.replace(/(\d)\s*\*\s*(?=\d)/g, "$1 × ");
+  const formatted = text.replace(/(\d)\s*\*\s*(?=\d)/g, "$1 × ").replace(/\*\*/g, "");
   const lines = formatted.split("\n");
   let finalLineIndex = -1;
-  lines.forEach((line, index) => {
-    if (line.trim()) finalLineIndex = index;
-  });
-  lines.forEach((line, index) => {
-    if (index === finalLineIndex && line.trim()) {
-      const finalAnswer = document.createElement("strong");
-      finalAnswer.className = "math-final-answer";
-      finalAnswer.textContent = line;
-      body.append(finalAnswer);
+  lines.forEach((line, i) => { if (line.trim()) finalLineIndex = i; });
+  lines.forEach((line, i) => {
+    if (i === finalLineIndex && line.trim()) {
+      const strong = document.createElement("strong");
+      strong.className = "math-final-answer";
+      strong.textContent = line;
+      body.append(strong);
     } else {
       body.append(document.createTextNode(line));
     }
-    if (index < lines.length - 1) body.append(document.createElement("br"));
+    if (i < lines.length - 1) body.append(document.createElement("br"));
   });
 }
 
@@ -635,18 +614,19 @@ function showTypingIndicator(body) {
   const indicator = document.createElement("div");
   indicator.className = "typing-indicator";
   indicator.setAttribute("aria-label", "Codr is thinking");
-  for (let index = 0; index < 3; index += 1) {
-    indicator.append(document.createElement("span"));
-  }
+  for (let i = 0; i < 3; i += 1) indicator.append(document.createElement("span"));
   body.append(indicator);
   return indicator;
 }
+
+/* ---------- images ---------- */
 
 function setSelectedImage(dataUrl) {
   selectedImageDataUrl = dataUrl;
   const preview = document.getElementById("image-preview");
   const thumbnail = document.getElementById("image-preview-thumbnail");
   const fileInput = document.getElementById("image-input");
+  if (!preview) return;
   if (dataUrl) {
     thumbnail.src = dataUrl;
     preview.hidden = false;
@@ -661,16 +641,15 @@ function readImageAsDataUrl(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener("load", () => {
-      if (typeof reader.result !== "string") {
-        reject(new Error("The selected image could not be read."));
-        return;
-      }
-      resolve(reader.result);
+      if (typeof reader.result !== "string") reject(new Error("The selected image could not be read."));
+      else resolve(reader.result);
     }, { once: true });
     reader.addEventListener("error", () => reject(reader.error || new Error("The selected image could not be read.")), { once: true });
     reader.readAsDataURL(file);
   });
 }
+
+/* ---------- model loading ---------- */
 
 function createLoaderOptions(device, dtype) {
   return {
@@ -688,63 +667,59 @@ async function loadModel(device, dtype, modelId = getSelectedTier().modelId) {
   return transformers.pipeline("text-generation", modelId, createLoaderOptions(device, dtype));
 }
 
+async function loadModelWithFallback(modelId, loadingStatus) {
+  if (navigator.gpu) {
+    try {
+      return await loadModel("webgpu", "q4f16", modelId);
+    } catch (error) {
+      console.warn("WebGPU load failed; trying WASM:", error);
+    }
+  }
+  const runtimeBadge = document.getElementById("runtime-badge");
+  if (runtimeBadge) {
+    runtimeBadge.textContent = "WASM fallback · slower";
+    runtimeBadge.hidden = false;
+  }
+  if (loadingStatus) loadingStatus.textContent = "WebGPU unavailable. Switching to WASM…";
+  return loadModel("wasm", "q4", modelId);
+}
+
+async function disposeGenerator(old) {
+  try {
+    await old?.dispose?.();
+  } catch (error) {
+    console.warn("Could not free the previous model:", error);
+  }
+}
+
 async function initializeChatPage() {
   if (!account) {
     window.location.replace("./account.html?create=1");
     return;
   }
-
   loadChats();
-  const activeChat = chats.find((chat) => chat.id === activeChatId);
-  const requestedTier = activeChat?.model;
-  const initialTier = Object.hasOwn(MODEL_TIERS, requestedTier) && canUseTier(requestedTier)
-    ? requestedTier
-    : "lite";
+  const activeChat = chats.find((c) => c.id === activeChatId);
+  const requested = activeChat?.model;
+  const initialTier = Object.hasOwn(MODEL_TIERS, requested) && canUseTier(requested) ? requested : "lite";
   try {
     localStorage.setItem(MODEL_KEY, initialTier);
   } catch (error) {
     console.error("Could not restore the chat model:", error);
   }
-  setSelectedMode(["chat", "maths", "code"].includes(activeChat?.mode) ? activeChat.mode : "chat");
-  if (!canUseTier(getSelectedTierKey())) {
-    try {
-      localStorage.setItem(MODEL_KEY, "lite");
-    } catch (error) {
-      console.error("Could not reset the unavailable model selection:", error);
-    }
-  }
+  setSelectedMode(MODES.includes(activeChat?.mode) ? activeChat.mode : "chat");
   updateTierButtons();
   saveChats();
   renderConversation(messages);
 
+  const loadingStatus = document.getElementById("loading-status");
   try {
-    const runtimeBadge = document.getElementById("runtime-badge");
-    const loadingStatus = document.getElementById("loading-status");
-    let webgpuError;
-    if (navigator.gpu) {
-      try {
-        generator = await loadModel("webgpu", "q4f16");
-      } catch (error) {
-        webgpuError = error;
-      }
-    } else {
-      webgpuError = new Error("WebGPU is not available in this browser.");
-    }
-
-    if (!generator) {
-      console.warn("WebGPU model initialization failed; trying WASM instead:", webgpuError);
-      runtimeBadge.textContent = "WASM fallback · slower";
-      runtimeBadge.hidden = false;
-      loadingStatus.textContent = "WebGPU unavailable. Switching to WASM…";
-      generator = await loadModel("wasm", "q4");
-    }
-
+    generator = await loadModelWithFallback(getSelectedTier().modelId, loadingStatus);
     setModelStatus("Ready", "ready");
     loadingStatus.textContent = "Model ready";
     document.getElementById("progress-fill").style.width = "100%";
     document.getElementById("progress-bar").setAttribute("aria-valuenow", "100");
     document.getElementById("loading-screen").hidden = true;
-    updateComposerState();
+    updateComposerState(true);
   } catch (error) {
     console.error("Model initialization failed:", error);
     setModelStatus("Unavailable", "error");
@@ -753,6 +728,66 @@ async function initializeChatPage() {
     document.getElementById("clear-chat").disabled = false;
   }
 }
+
+async function switchModel(tierKey) {
+  if (!canUseTier(tierKey)) {
+    showNotice("Upgrade to Pro to use this model.");
+    document.getElementById("upgrade-modal")?.showModal();
+    return;
+  }
+  if (tierKey === getSelectedTierKey() || isGenerating) return;
+
+  const tier = MODEL_TIERS[tierKey];
+  const previousGenerator = generator;
+  const previousTierKey = getSelectedTierKey();
+  const loadingScreen = document.getElementById("loading-screen");
+  const loadingStatus = document.getElementById("loading-status");
+  const progressFill = document.getElementById("progress-fill");
+  const progressBar = document.getElementById("progress-bar");
+
+  try {
+    localStorage.setItem(MODEL_KEY, tierKey);
+  } catch (error) {
+    console.error("Could not save the selected model:", error);
+  }
+  updateTierButtons(tierKey);
+  saveChats();
+
+  loadingScreen.hidden = false;
+  loadingStatus.textContent = `Loading ${tier.label} model… 0%`;
+  progressFill.style.width = "0%";
+  progressBar.setAttribute("aria-valuenow", "0");
+  setModelStatus(`Loading ${tier.label}`, "loading");
+  isGenerating = true;
+  updateComposerState();
+
+  try {
+    const next = await loadModelWithFallback(tier.modelId, loadingStatus);
+    generator = next;
+    if (previousGenerator && previousGenerator !== next) await disposeGenerator(previousGenerator);
+    setModelStatus(`${tier.label} Ready`, "ready");
+    progressFill.style.width = "100%";
+    progressBar.setAttribute("aria-valuenow", "100");
+  } catch (error) {
+    console.error("Model switch failed:", error);
+    generator = previousGenerator;
+    updateTierButtons(previousTierKey);
+    try {
+      localStorage.setItem(MODEL_KEY, previousTierKey);
+    } catch (storageError) {
+      console.error("Could not restore the model selection:", storageError);
+    }
+    saveChats();
+    showNotice(`Codr couldn't load ${tier.label}: ${error.message || error}`);
+    setModelStatus(`${MODEL_TIERS[previousTierKey].label} Ready`, "ready");
+  } finally {
+    loadingScreen.hidden = true;
+    isGenerating = false;
+    updateComposerState(true);
+  }
+}
+
+/* ---------- account actions ---------- */
 
 function handleAccountCreate(event) {
   event.preventDefault();
@@ -765,7 +800,6 @@ function handleAccountCreate(event) {
     accountError.hidden = false;
     return;
   }
-
   const ownerMatch = requestedUsername.toLocaleLowerCase() === SEEDED_OWNER.username.toLocaleLowerCase();
   const newAccount = {
     username: ownerMatch ? SEEDED_OWNER.username : requestedUsername,
@@ -776,7 +810,7 @@ function handleAccountCreate(event) {
   try {
     localStorage.setItem(PLAN_KEY, "free");
     if (!saveAccount(newAccount)) {
-      accountError.textContent = notice.textContent;
+      accountError.textContent = notice?.textContent || "Codr couldn't save your profile.";
       accountError.hidden = false;
       hideNotice();
       return;
@@ -787,7 +821,6 @@ function handleAccountCreate(event) {
     accountError.hidden = false;
     return;
   }
-
   plan = "free";
   account = newAccount;
   updateAccountDisplay();
@@ -796,13 +829,10 @@ function handleAccountCreate(event) {
 }
 
 function subscribeToPro() {
-  if (!account) return;
+  if (!account) return false;
   const previousAccount = account;
   const previousPlan = plan;
-  const nextAccount = {
-    ...account,
-    tokens: isOwner() ? SEEDED_OWNER.tokens : PRO_TOKEN_LIMIT
-  };
+  const nextAccount = { ...account, tokens: isOwner() ? SEEDED_OWNER.tokens : PRO_TOKEN_LIMIT };
 
   try {
     if (!saveAccount(nextAccount)) throw new Error("Your Pro plan couldn't be saved.");
@@ -815,18 +845,19 @@ function subscribeToPro() {
       localStorage.setItem(PLAN_KEY, previousPlan);
       saveAccount(previousAccount);
     } catch (rollbackError) {
-      console.error("Could not restore the previous plan after activation failed:", rollbackError);
+      console.error("Could not restore the previous plan:", rollbackError);
     }
-    upgradeError.textContent = "Codr couldn't save your Pro plan. Check your browser's storage settings.";
-    upgradeError.hidden = false;
-    return;
+    setUpgradeError("Codr couldn't save your Pro plan. Check your browser's storage settings.");
+    return false;
   }
 
   account = nextAccount;
   plan = "pro";
   updateAccountDisplay();
+  updateComposerState();
   hideNotice();
-  upgradeError.hidden = true;
+  setUpgradeError("");
+  return true;
 }
 
 function initializeAccountPage() {
@@ -846,7 +877,6 @@ function deleteLocalAccount() {
     "Delete your local Codr profile and plan? You can create a new account afterward. Saved chat history will be kept."
   );
   if (!confirmed) return;
-
   try {
     localStorage.removeItem(ACCOUNT_KEY);
     localStorage.removeItem(PLAN_KEY);
@@ -855,91 +885,121 @@ function deleteLocalAccount() {
     showNotice("Codr couldn't delete your saved account from this browser.");
     return;
   }
-
   account = null;
   plan = "free";
   usernameInput.value = "";
   displayNameInput.value = "";
   accountError.textContent = "";
   accountError.hidden = true;
-  upgradeError.textContent = "";
-  upgradeError.hidden = true;
+  setUpgradeError("");
   updateAccountDisplay();
   hideNotice();
   usernameInput.focus();
 }
 
-async function switchModel(tierKey) {
-  if (!canUseTier(tierKey)) {
-    showNotice("Upgrade to Pro");
-    const upgradeModal = document.getElementById("upgrade-modal");
-    if (upgradeModal) upgradeModal.showModal();
+/* ---------- sending a message ---------- */
+
+async function sendMessage({ messageInput }) {
+  const text = messageInput.value.trim();
+  if ((!text && !selectedImageDataUrl) || !generator || !account || isGenerating) return;
+  if (!canUseTier(getSelectedTierKey())) {
+    showNotice("Upgrade to Pro to use this model.");
+    document.getElementById("upgrade-modal")?.showModal();
     return;
   }
-  if (tierKey === getSelectedTierKey()) return;
+  hideNotice();
 
-  const tier = MODEL_TIERS[tierKey];
-  const previousGenerator = generator;
-  const loadingScreen = document.getElementById("loading-screen");
-  const loadingStatus = document.getElementById("loading-status");
-  const progressFill = document.getElementById("progress-fill");
-  const progressBar = document.getElementById("progress-bar");
-  const previousTierKey = getSelectedTierKey();
-
-  try {
-    localStorage.setItem(MODEL_KEY, tierKey);
-  } catch (error) {
-    console.error("Could not save the selected model:", error);
+  const mode = getSelectedMode();
+  const userMessage = {
+    role: "user",
+    content: text || "I attached an image.",
+    ...(selectedImageDataUrl ? { image: selectedImageDataUrl } : {})
+  };
+  const messageCost = estimateTokens(userMessage.content) * getSelectedTier().cost;
+  if (!isOwner() && account.tokens < messageCost) {
+    showNotice("Not enough tokens for that message. Upgrade to Pro for more.");
+    return;
   }
-  updateTierButtons(tierKey);
-  saveChats();
 
-  loadingScreen.hidden = false;
-  loadingStatus.textContent = `Loading ${tier.label} model… 0%`;
-  progressFill.style.width = "0%";
-  progressBar.setAttribute("aria-valuenow", "0");
-  setModelStatus(`Loading ${tier.label}`, "loading");
+  messages.push(userMessage);
+  saveChats();
   isGenerating = true;
+  deductTokens(messageCost);
+  appendMessage("user", userMessage.content, userMessage.image);
+  messageInput.value = "";
+  setSelectedImage("");
+  messageInput.style.height = "auto";
   updateComposerState();
+  setModelStatus("Thinking", "thinking");
+
+  const conversation = document.getElementById("conversation");
+  const { body } = appendMessage("assistant");
+  const typingIndicator = showTypingIndicator(body);
+  let streamedText = "";
+  let firstChunk = true;
+
+  const streamer = new TextStreamer(generator.tokenizer, {
+    skip_prompt: true,
+    skip_special_tokens: true,
+    callback_function: (chunk) => {
+      if (!chunk) return;
+      if (firstChunk) {
+        typingIndicator.remove();
+        firstChunk = false;
+      }
+      streamedText += chunk;
+      body.textContent = streamedText; // live preview; formatted version replaces it at the end
+      conversation.scrollTop = conversation.scrollHeight;
+    }
+  });
+
+  const finish = (rawReply) => {
+    const reply = cleanReply(String(rawReply ?? ""), mode);
+    typingIndicator.remove();
+    if (!reply) {
+      body.closest(".message-row")?.remove();
+      return;
+    }
+    renderReply(body, reply, mode);
+    messages.push({ role: "assistant", content: reply, mode });
+    saveChats();
+  };
 
   try {
-    let nextGenerator;
-    if (navigator.gpu) {
-      try {
-        nextGenerator = await loadModel("webgpu", "q4f16", tier.modelId);
-      } catch (error) {
-        console.warn("WebGPU model switch failed; trying WASM:", error);
-      }
-    }
-    if (!nextGenerator) nextGenerator = await loadModel("wasm", "q4", tier.modelId);
-    generator = nextGenerator;
-    setModelStatus(`${tier.label} Ready`, "ready");
-    loadingStatus.textContent = `${tier.label} model ready`;
-    progressFill.style.width = "100%";
-    progressBar.setAttribute("aria-valuenow", "100");
+    // TODO: add vision support when switching to a multimodal model
+    const modelMessages = messages.map(({ role, content, image, hadImage }) => ({
+      role,
+      content: image || hadImage
+        ? `${content}\n[An image is attached, but this text-only model cannot view it. Ask the user to describe it if necessary.]`
+        : content
+    }));
+    const result = await generator(
+      [{ role: "system", content: getModeSystemPrompt(mode) }, ...modelMessages],
+      { max_new_tokens: 256, do_sample: true, temperature: 0.7, streamer }
+    );
+    const generated = result[0].generated_text;
+    const finalText = Array.isArray(generated) ? generated[generated.length - 1].content : generated;
+    finish(finalText || streamedText);
   } catch (error) {
-    console.error("Model switch failed:", error);
-    generator = previousGenerator;
-    updateTierButtons(previousTierKey);
-    try {
-      localStorage.setItem(MODEL_KEY, previousTierKey);
-    } catch (storageError) {
-      console.error("Could not restore the model selection:", storageError);
+    console.error("Text generation failed:", error);
+    if (streamedText) finish(streamedText);
+    else {
+      typingIndicator.remove();
+      body.closest(".message-row")?.remove();
     }
-    saveChats();
-    showNotice(`Codr couldn't load ${tier.label}: ${error.message || error}`);
-    setModelStatus(`${MODEL_TIERS[previousTierKey].label} Ready`, "ready");
+    showNotice(`Codr couldn't finish generating a response: ${error.message || error}`);
   } finally {
-    loadingScreen.hidden = true;
     isGenerating = false;
-    updateComposerState();
+    updateComposerState(true);
+    setModelStatus(`${getSelectedTier().label} Ready`, "ready");
   }
 }
+
+/* ---------- events ---------- */
 
 function initializeChatEvents() {
   const composer = document.getElementById("composer");
   const messageInput = document.getElementById("message-input");
-  const sendButton = document.getElementById("send-button");
   const attachButton = document.getElementById("attach-button");
   const imageInput = document.getElementById("image-input");
   const removeImageButton = document.getElementById("remove-image");
@@ -948,8 +1008,6 @@ function initializeChatEvents() {
   const upgradeClose = document.getElementById("upgrade-close");
   const modalSubscribeButton = document.getElementById("modal-subscribe-button");
   const upgradeButton = document.querySelector(".upgrade-button");
-  const tierButtons = Array.from(document.querySelectorAll(".tier-button"));
-  const modeButtons = Array.from(document.querySelectorAll(".mode-button"));
   const sidebar = document.getElementById("chat-sidebar");
   const sidebarToggle = document.getElementById("sidebar-toggle");
   const newChatButton = document.getElementById("new-chat");
@@ -965,23 +1023,22 @@ function initializeChatEvents() {
     if (event.target === upgradeModal) upgradeModal.close();
   });
   modalSubscribeButton?.addEventListener("click", () => {
-    subscribeToPro();
-    upgradeModal.close();
+    if (subscribeToPro()) upgradeModal.close();
   });
+
   updateTierButtons();
-  tierButtons.forEach((button) => {
+  document.querySelectorAll(".tier-button").forEach((button) => {
     button.addEventListener("click", () => switchModel(button.dataset.tier));
   });
-  const initialMode = getSelectedMode();
-  modeButtons.forEach((button) => {
-    const active = button.dataset.mode === initialMode;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", String(active));
+
+  document.querySelectorAll(".mode-button").forEach((button) => {
     button.addEventListener("click", () => {
-      setSelectedMode(button.dataset.mode);
+      setSelectedMode(button.dataset.mode); // only affects new replies; old ones keep their own mode
       saveChats();
     });
   });
+  setSelectedMode(getSelectedMode());
+
   newChatButton?.addEventListener("click", () => {
     startNewChat();
     sidebar?.classList.remove("open");
@@ -992,6 +1049,7 @@ function initializeChatEvents() {
     sidebarToggle.setAttribute("aria-expanded", String(expanded));
     sidebar?.classList.toggle("open", expanded);
   });
+
   attachButton?.addEventListener("click", () => imageInput.click());
   imageInput?.addEventListener("change", async () => {
     const file = imageInput.files?.[0];
@@ -1011,93 +1069,9 @@ function initializeChatEvents() {
   });
   removeImageButton?.addEventListener("click", () => setSelectedImage(""));
 
-  composer.addEventListener("submit", async (event) => {
+  composer.addEventListener("submit", (event) => {
     event.preventDefault();
-    const text = messageInput.value.trim();
-    if ((!text && !selectedImageDataUrl) || !generator || !account || isGenerating) return;
-    const tierKey = getSelectedTierKey();
-    if (!canUseTier(tierKey)) {
-      showNotice("Upgrade to Pro");
-      document.getElementById("upgrade-modal")?.showModal();
-      return;
-    }
-    hideNotice();
-    const userMessage = {
-      role: "user",
-      content: text || "I attached an image.",
-      ...(selectedImageDataUrl ? { image: selectedImageDataUrl } : {})
-    };
-    const messageCost = estimateTokens(userMessage.content) * getSelectedTier().cost;
-    if (!isOwner() && account.tokens < messageCost) return;
-    messages.push(userMessage);
-    saveChats();
-    isGenerating = true;
-    deductTokens(messageCost);
-    appendMessage("user", userMessage.content, userMessage.image);
-    messageInput.value = "";
-    setSelectedImage("");
-    messageInput.style.height = "auto";
-    updateComposerState();
-    setModelStatus("Thinking", "thinking");
-
-    const { body } = appendMessage("assistant");
-    const typingIndicator = showTypingIndicator(body);
-    let streamedText = "";
-    const streamer = new TextStreamer(generator.tokenizer, {
-      skip_prompt: true,
-      callback_function: (textChunk) => {
-        if (!textChunk) return;
-        streamedText += textChunk;
-      }
-    });
-
-    try {
-      // TODO: add vision support when switching to a multimodal model
-      const modelMessages = messages.map(({ role, content, image }) => ({
-        role,
-        content: image
-          ? `${content}\n[An image is attached, but this text-only model cannot view it. Ask the user to describe it if necessary.]`
-          : content
-      }));
-      const generationMessages = [
-        { role: "system", content: getModeSystemPrompt() },
-        ...modelMessages
-      ];
-      const result = await generator(generationMessages, {
-        max_new_tokens: 128,
-        temperature: 0.7,
-        streamer
-      });
-      const generated = result[0].generated_text;
-      const rawReply = Array.isArray(generated)
-        ? generated[generated.length - 1].content
-        : generated;
-      const reply = cleanReply(String(rawReply ?? ""));
-      typingIndicator.remove();
-      if (getSelectedMode() === "code") renderCodeResponse(body, reply);
-      else if (getSelectedMode() === "maths") renderMathResponse(body, reply);
-      else body.textContent = reply;
-      messages.push({ role: "assistant", content: reply });
-      saveChats();
-    } catch (error) {
-      console.error("Text generation failed:", error);
-      typingIndicator.remove();
-      if (streamedText) {
-        const reply = cleanReply(streamedText);
-        if (getSelectedMode() === "code") renderCodeResponse(body, reply);
-        else if (getSelectedMode() === "maths") renderMathResponse(body, reply);
-        else body.textContent = reply;
-        messages.push({ role: "assistant", content: reply });
-        saveChats();
-      } else {
-        body.closest(".message-row").remove();
-      }
-      showNotice(`Codr couldn't finish generating a response: ${error.message || error}`);
-    } finally {
-      isGenerating = false;
-      updateComposerState();
-      setModelStatus("Ready", "ready");
-    }
+    sendMessage({ messageInput });
   });
 
   messageInput.addEventListener("keydown", (event) => {
@@ -1106,7 +1080,6 @@ function initializeChatEvents() {
       composer.requestSubmit();
     }
   });
-
   messageInput.addEventListener("input", () => {
     messageInput.style.height = "auto";
     messageInput.style.height = `${Math.min(messageInput.scrollHeight, 150)}px`;
@@ -1121,6 +1094,8 @@ function initializeChatEvents() {
     messageInput.focus();
   });
 }
+
+/* ---------- boot ---------- */
 
 if (page === "account") {
   initializeAccountPage();
